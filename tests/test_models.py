@@ -14,6 +14,7 @@ from langsmith import tracing_context
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from skillrebuild import model_config as cfg
+from skillrebuild.agents.notes import Draft
 from skillrebuild.model_outputs import Recorder, report
 from skillrebuild.model_study import Plan, Study, decide
 from skillrebuild.quiz_model import Classroom, ModelError, Reply, parse_answers, token_counts
@@ -31,6 +32,11 @@ class OfflineSheet:
     """只用于检查计数、评分、断点和展示。按选项编号返回预制答卷。"""
     def __init__(self):
         self.sent = 0
+
+    def write(self,role,lesson):
+        self.sent += 1
+        n = len(json.loads(lesson)["已学例题"])
+        return Reply([], token_counts({}), "offline-self-test", Draft("仅供测试",f"本组第 {n} 轮模拟笔记"))
 
     def answer(self, role, text, sizes):
         self.sent += 1
@@ -64,7 +70,7 @@ class ModelTests(unittest.TestCase):
             bad["models"]["main"].update(change)
             with self.assertRaises(ValueError):
                 cfg.validate_config(bad)
-        with tempfile.TemporaryDirectory(dir=cfg.ROOT) as tmp, patch.object(cfg,"CONFIG_PATH",Path(tmp)/"test.json"):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(cfg,"CONFIG_PATH",Path(tmp)/"test.json"):
             cfg.save_config(config)
             self.assertEqual(cfg.read_config(),config)
 
@@ -112,14 +118,16 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(decide(True, True, {"x"}, 1)[0], "采用")
 
     def test_full(self):
-        with tempfile.TemporaryDirectory(dir=cfg.ROOT) as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             p = Plan()
-            self.assertEqual(p.upper,1080)
+            self.assertEqual(p.upper,1296)
             rec = Recorder(OfflineSheet(),folder,p.upper,True)
             exp = Study(p,rec)
             skills=exp.run()
-            self.assertLessEqual(rec.pos,1080)
+            self.assertLessEqual(rec.pos,1296)
+            self.assertEqual(sum("draft" in row for row in rec.rows),216)
+            self.assertEqual(len(exp.versions),216)
             self.assertEqual(len(exp.devrows),216)
             self.assertEqual(len(exp.details),2592)
             self.assertEqual(len(exp.totals),36)
@@ -139,7 +147,7 @@ class ModelTests(unittest.TestCase):
             html=report(folder,exp,skills,dummy(),fixture=True).read_text(encoding="utf-8")
             self.assertNotIn("__MODEL_RESULTS__",html)
             self.assertIn('"mode": "协议自测"',html)
-            self.assertEqual(len(list(folder.glob("*.csv"))),5)
+            self.assertEqual(len(list(folder.glob("*.csv"))),6)
             for file in folder.glob("*.csv"):
                 with file.open(encoding="utf-8-sig",newline="") as f:
                     rows=csv.reader(f)
@@ -147,20 +155,20 @@ class ModelTests(unittest.TestCase):
                     self.assertTrue(all(len(row)==cols for row in rows))
 
     def test_pilot_and_resume(self):
-        with tempfile.TemporaryDirectory(dir=cfg.ROOT) as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp)
             plan=Plan(pilot=True)
-            self.assertEqual(plan.upper,18)
-            first=Recorder(OfflineSheet(),folder,18,True)
+            self.assertEqual(plan.upper,22)
+            first=Recorder(OfflineSheet(),folder,22,True)
             expected=Study(plan,first).run()
             data=first.path.read_text(encoding="utf-8").splitlines(keepends=True)
             first.path.write_text("".join(data[:4]),encoding="utf-8")
             client=OfflineSheet()
-            rec=Recorder(client,folder,18,True)
+            rec=Recorder(client,folder,22,True)
             self.assertEqual(Study(plan,rec).run(),expected)
             self.assertEqual(client.sent,first.pos-4)
             with self.assertRaises(ValueError):
-                Study(Plan(pilot=True,seed=999),Recorder(client,folder,18,True)).run()
+                Study(Plan(pilot=True,seed=999),Recorder(client,folder,22,True)).run()
 
 
 if __name__ == "__main__":

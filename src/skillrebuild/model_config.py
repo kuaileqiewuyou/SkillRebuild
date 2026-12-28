@@ -11,7 +11,7 @@ from .paths import CONFIGS, ROOT
 
 CONFIG_PATH = ROOT / "models.local.json"
 TEMPLATE = CONFIGS / "models.example.json"
-ROLES = {"original": "原始技能", "plain": "无技能", "basic": "逐轮更新", "review": "历史复查"}
+ROLES = {"original": "目标 Agent", "plain": "无技能对照", "basic": "影子 Agent · 基线", "review": "影子 Agent · RSI"}
 FIELDS = {"base_url", "model", "key_env", "temperature", "max_tokens", "timeout"}
 LOCAL = {"localhost", "127.0.0.1", "::1"}
 
@@ -79,7 +79,7 @@ def save_config(config):
     validate_config(config)
     tmp = None
     try:
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=ROOT, suffix=".tmp", delete=False) as fp:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=CONFIG_PATH.parent, suffix=".tmp", delete=False) as fp:
             tmp = Path(fp.name)
             json.dump(config, fp, indent=2, ensure_ascii=False)
             fp.write("\n")
@@ -97,3 +97,8 @@ def profiles(config):
 def comparable(config):
     group = profiles(config)
     return all(group["original"] == p for p in group.values())
+
+
+def local_endpoints(config):
+    """仅检查推理地址是不是回环地址，不推断服务内部是否转发。"""
+    return all(urlsplit(p["base_url"]).hostname in LOCAL for p in profiles(config).values())

@@ -146,7 +146,7 @@ class ModelPage(QWidget):
         card, layout = _card()
         bar = QHBoxLayout()
         bar.setSpacing(16)
-        bar.addWidget(QLabel("角色分配", objectName="section"))
+        bar.addWidget(QLabel("Agent 角色分配", objectName="section"))
         self.hint = QLabel(objectName="muted")
         self.hint.setWordWrap(True)
         bar.addWidget(self.hint, 1)
@@ -155,6 +155,12 @@ class ModelPage(QWidget):
         grid = QGridLayout()
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(8)
+        hints = {
+            "original": "按原始 Skill 答题",
+            "plain": "不加载 Skill，独立答题",
+            "basic": "依据当前题比较候选版本",
+            "review": "复查已通过的功能项",
+        }
         for col, (role, title) in enumerate(ROLES.items()):
             box = _Picker()
             box.setAccessibleName(title)
@@ -163,7 +169,17 @@ class ModelPage(QWidget):
             grid.setColumnStretch(col, 1)
             grid.addWidget(QLabel(title), 0, col)
             grid.addWidget(box, 1, col)
+            hint = QLabel(hints[role], objectName="small")
+            hint.setWordWrap(True)
+            grid.addWidget(hint, 2, col)
         layout.addLayout(grid)
+        note = QLabel(
+            "两组影子 Agent 分别从空白 Skill 开始，根据开发题的最终答案独立编写和更新 SKILL.md。"
+            "为便于对照，建议四个角色使用相同的模型和参数。",
+            objectName="muted",
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
         return card
 
     def _load(self):
@@ -219,7 +235,7 @@ class ModelPage(QWidget):
         if self._active not in selected:
             self.hint.setText("当前配置未分配，检查连接时会跳过它")
         elif shared:
-            self.hint.setText("四个角色共用一份配置")
+            self.hint.setText("共用模型配置，角色上下文相互独立")
         else:
             self.hint.setText("使用多份配置，请留意各组的模型与参数差异")
         self.hint.setStyleSheet("color: #127161;" if shared else "color: #a05b13;")

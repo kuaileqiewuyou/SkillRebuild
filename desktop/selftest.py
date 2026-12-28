@@ -32,16 +32,12 @@ def probe(app, root, log):
 
     paths.ROOT = root
     from . import history, jobs
-    from .records import Details
+    from .records import Details, SkillVersions
     from .window import Window
     from .dialogs import Confirm
     from skillrebuild import model_config, model_outputs, quiz_model
 
-    if (
-        model_config.CONFIG_PATH.parent != root
-        or model_outputs.OUTPUT.parent != root
-        or jobs.run_lab.ROOT != root
-    ):
+    if model_config.CONFIG_PATH.parent != root or model_outputs.OUTPUT.parent != root:
         raise RuntimeError("测试数据未隔离")
     log.append("Test directory isolated")
     errors = []
@@ -60,24 +56,7 @@ def probe(app, root, log):
     app.processEvents()
     assert window.records.table.rowCount() == 0
     home = window.home
-    home.execute.click()
-    app.processEvents()
-    assert window.records.table.rowCount() == 1, str(errors)
-    batch = window.records.batches[0]
-    assert batch.folder.parent == root / "实验结果" and batch.calls == 216 and batch.report.is_file()
-    assert home.plot.values[0].text() == "58.97%" and home.plot.values[1].text() == "82.05%"
-    home.plot.skills.button(1).click()
-    assert home.plot.values[1].text() == "100.00%"
-    home.plot.detail.click()
-    assert window.stack.currentIndex() == 2
-    dialog = Details(window.records, batch)
-    assert dialog.table.rowCount() == 18
-    dialog.query.setText("潮位分区")
-    assert dialog.table.rowCount() == 6
-    dialog.files.setCurrentIndex(1)
-    assert dialog.table.rowCount() == 234
-    dialog.close()
-    log.append("Offline simulation OK | 216 local calls | 18 rows | graph, filters and detail view OK")
+    assert home.mode == "pilot" and "offline" not in home.modes
     sent = []
 
     def respond(req):
@@ -85,6 +64,8 @@ def probe(app, root, log):
         payload = json.loads(req.content)["messages"][-1]["content"]
         count = re.search(r"请依次返回 (\d+) 个", payload)
         ids = [1] * int(count[1]) if count else [2]
+        if "SKILL.md" in json.loads(req.content)["messages"][0]["content"]:
+            ids = {"analysis": "仅供自检的差异记录", "skill": "课堂自检笔记 " + str(len(sent))}
         return httpx.Response(
             200, json={"model": "test-fixture", "choices": [{"message": {"content": json.dumps(ids)}}]}
         )
@@ -100,9 +81,9 @@ def probe(app, root, log):
     assert cfg["models"]["main"]["model"] == "test-fixture" and not sent
     window.nav[0].click()
     home.modes["full"].click()
-    assert "1,080" in home.preview_text.text()
+    assert "1,296" in home.preview_text.text()
     home.modes["pilot"].click()
-    assert "18" in home.preview_text.text()
+    assert "22" in home.preview_text.text()
 
     def choose(agree):
         d = app.activeModalWidget()
@@ -120,9 +101,26 @@ def probe(app, root, log):
     home.execute.click()
     app.processEvents()
     assert not errors, str(errors)
-    assert 1 <= len(sent) <= 18 and window.records.table.rowCount() == 2
+    assert len(sent) == 22 and window.records.table.rowCount() == 1, (len(sent), errors)
     model_batch = window.records.batches[0]
     assert model_batch.mode == "pilot" and model_batch.complete and len(history.curves(model_batch)) == 1
+    home.plot.detail.click()
+    app.processEvents()
+    assert window.records.skill_button.isVisible()
+    view = SkillVersions(window.records, model_batch)
+    assert view.run.count() == 2 and view.round.count() == 2
+    assert "课堂自检笔记" in view.candidate.toPlainText()
+    assert view.candidate.toPlainText() == view.kept.toPlainText()
+    view.previous.click()
+    assert view.round.currentIndex() == 0
+    view.close()
+    assert len(list(model_batch.folder.rglob("SKILL.md"))) == 8
+    dialog = Details(window.records, model_batch)
+    assert dialog.table.rowCount() == 4
+    dialog.query.setText("basic")
+    assert dialog.table.rowCount() == 1
+    dialog.close()
+    log.append("4 generated candidates | version browser, snapshots and CSV details OK")
     from tools.export_records import export
 
     export(model_batch.folder, "TEST")

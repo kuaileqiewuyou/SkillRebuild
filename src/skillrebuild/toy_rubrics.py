@@ -1,9 +1,15 @@
 """海洋课堂固定选择题。说明卡用于答题，功能项和错误标签仅用于记录。"""
 
-from .sea_tasks import SKILLS, _ACTIONS, _SITES
-from .shadow import OPERATIONS, Question, Shadow
+from .paths import DATASETS
+from .sea_tasks import SKILLS
 
 
+Question = int | str | tuple[str, tuple[int, ...]]
+_TEACHER_FILES = {
+    "tide": "teacher/tide/SKILL.md",
+    "flag": "teacher/flag/SKILL.md",
+    "buoy": "teacher/buoy/SKILL.md",
+}
 _BANDS = ("低位", "中位", "高位")
 # 地点和作业为公开候选词，不按原卡的旗语编码排列。所有旗语题共用同一份清单。
 _PLACES = ("北港", "灯塔", "东湾", "南礁", "沙洲", "西堤")
@@ -33,7 +39,9 @@ def choices(skill: str, q: Question) -> tuple[str, ...]:
         return _BANDS
     if skill == "flag":
         return _FLAG_OPTIONS
-    values = {op(q[1]) for op in OPERATIONS.values()}
+    # 四个备选数值对所有通道相同，不使用通道编码决定答案。
+    readings = sorted(q[1])
+    values = {readings[0], readings[-1], readings[2], readings[-1] - readings[0]}
     return tuple(str(value) for value in sorted(values))
 
 
@@ -62,57 +70,20 @@ def question_text(skill: str, q: Question) -> str:
 
 
 def manual(skill: str) -> str:
-    """原始技能组使用的完整课堂说明卡。"""
-    if skill == "tide":
-        return "潮位读数小于 29 为低位，大于等于 29 且小于 73 为中位，大于等于 73 为高位。"
-    if skill == "flag":
-        sites = "，".join(f"{k} 表示{v}" for k, v in _SITES.items())
-        actions = "，".join(f"{k} 表示{v}" for k, v in _ACTIONS.items())
-        return f"首字母指定地点，{sites}。末位数字指定作业，{actions}。"
-    if skill == "buoy":
-        return (
-            "对本题的五个读数，A 通道报最小值，B 通道报最大值，"
-            "C 通道报中位数（从小到大排序后的第三个数），D 通道报极差（最大值减最小值）。"
-        )
-    raise ValueError("未知练习")
-
-
-def learner_card(model: Shadow) -> str:
-    """仅将当前有限规则写成说明卡，不读取原卡和题目答案。"""
-    rules = model.rules
-    if not rules:
-        return ""
-    if model.skill == "tide":
-        if any(label not in _BANDS or type(v) is not int or not 0 <= v <= 99
-               for label, v in rules.items()):
-            raise ValueError("无效的潮位代表值")
-        pairs = sorted(rules.items(), key=lambda pair: pair[1])
-        points = "，".join(f"{label}代表值为 {v}" for label, v in pairs)
-        return (
-            f"当前记录中，{points}。将读数与各代表值相减并取绝对值，"
-            "选差值最小的代表值对应的等级。差值相等时选代表值较小的等级。"
-        )
-    if model.skill == "flag":
-        if any(not isinstance(k, str) or len(k) != 1 or k not in "ABCDEF123456"
-               for k in rules):
-            raise ValueError("无效的旗语编码")
-        for k, v in rules.items():
-            options = _WORK if k.isdigit() else _PLACES
-            if v not in options:
-                raise ValueError("无效的旗语含义")
-        keys = sorted(rules, key=lambda k: (k.isdigit(), k))
-        pairs = "，".join(f"{k} 表示{rules[k]}" for k in keys)
-        return (
-            f"首字母表示地点，末位数字表示作业。当前记录中，{pairs}。"
-            "未记录的地点默认选东湾，未记录的作业默认选采样。"
-        )
-    if model.skill == "buoy":
-        if any(k not in ("A", "B", "C", "D") or op not in OPERATIONS
-               for k, op in rules.items()):
-            raise ValueError("无效的通道统计方式")
-        pairs = "，".join(f"{k} 通道报{rules[k]}" for k in sorted(rules))
-        return f"对五次读数，{pairs}。未记录的通道默认报中位数。"
-    raise ValueError("未知练习")
+    """只向目标角色提供对应课堂素材的正文，元数据不参与答题。"""
+    if skill not in _TEACHER_FILES:
+        raise ValueError("未知练习")
+    try:
+        path = DATASETS.resolve() / _TEACHER_FILES[skill]
+        if path.resolve() != path:
+            raise ValueError("教学材料路径不可重定向")
+        source = path.read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        raise ValueError(f"无法读取 {skill} 教学材料，请检查 SKILL.md。") from exc
+    meta, _, body = source.partition("\n---\n")
+    if not meta.startswith("---\n") or f"name: {skill}" not in meta.splitlines() or not body.strip():
+        raise ValueError(f"{skill} 教学材料的元数据或正文无效。")
+    return body.strip()
 
 
 def feature(skill: str, q: Question) -> str:

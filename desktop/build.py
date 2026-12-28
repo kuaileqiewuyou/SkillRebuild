@@ -15,7 +15,7 @@ def build():
     from art import logo
 
     _app = QApplication([])
-    dist = HERE / "dist" / "SkillRebuild"
+    dist = HERE / "dist" / "SkillRebuild-Agents"
     if any((dist / name).exists() for name in ("models.local.json", "实验结果", "模型结果")):
         raise RuntimeError("打包目录中有个人数据，请先将其移到其他位置。")
     (HERE / "build").mkdir(exist_ok=True)

@@ -7,6 +7,7 @@ from langchain_core.runnables import RunnableLambda, RunnableParallel
 from langsmith import tracing_context
 
 from .sea_tasks import SKILLS, baseline, describe, target
+from .metrics import relative_recovery as relative_recovery
 from .shadow import Example, Shadow
 
 TRIALS = 3
@@ -66,11 +67,6 @@ def develop(skill, questions, review):
             **update,
         }))
     return snapshots
-
-
-def relative_recovery(hits, default_hits, target_hits):
-    gap = target_hits - default_hits
-    return (hits - default_hits) / gap if gap > 0 else None
 
 
 def score_run(snapshots, tests, default_hits):

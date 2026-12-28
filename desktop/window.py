@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from skillrebuild.model_config import CONFIG_PATH, read_config, validate_config
+from skillrebuild.model_study import Plan
 from skillrebuild.paths import ROOT
 from . import history
 from .art import BLUE, MUTED, icon, logo, shore
@@ -29,7 +30,7 @@ PAGES = (("实验工作台", "desk"), ("模型配置", "settings"), ("实验记�
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("SkillRebuild  ·  海洋技能实验平台")
+        self.setWindowTitle("SkillRebuild  ·  独立 Agent 实验平台")
         self.setWindowIcon(QIcon(logo(64)))
         self.setMinimumSize(1000, 610)
         area = self.screen().availableGeometry()
@@ -110,8 +111,8 @@ class Window(QMainWindow):
         body = vbox(dlg, 24, 12)
         for heading, content in (
             (
-                "规则模拟",
-                "先用本地规则检查流程。三项练习分别运行三种题序，比较逐轮更新与历史复查。模拟数据仅用于验证流程。",
+                "目标与影子 Agent",
+                "目标 Agent 按自建 Skill 答题。两组影子 Agent 只看到目标的最终答复，各自分析差异并编写 SKILL.md。基线组按当前题比较，RSI 组同时复查历史功能项。无技能对照只参加留出评分。",
             ),
             (
                 "模型配置",
@@ -119,7 +120,7 @@ class Window(QMainWindow):
             ),
             (
                 "试跑与完整实验",
-                "先检查连接，再用模型试跑潮位分区。默认试跑最多 18 次请求，完整实验最多 1,080 次。预算指每项练习、每次题序、每种方法的目标调用次数。",
+                f"先检查连接，再用模型试跑潮位分区。默认试跑最多 {Plan(pilot=True).upper:,} 次请求，完整实验最多 {Plan().upper:,} 次。目标预算按技能、题序和方法分别计算。所有开发结束后再统一评分。",
             ),
             (
                 "查看结果",
@@ -127,7 +128,7 @@ class Window(QMainWindow):
             ),
             (
                 "中断和导出",
-                "在实验记录中选择未完成批次继续运行。已完成的模型批次可导出三份 TSV 表格数据。实验结果保存在本地，不自动上传。",
+                "可续跑同版本、同配置的未完成批次。选择已完成的模型批次，点“Skill 版本”查看每轮差异、候选与保留的正文。可导出三份 TSV 数据。旧规则模拟记录仅供回看。",
             ),
         ):
             body.addWidget(label(heading, "section"))
@@ -178,26 +179,27 @@ class Window(QMainWindow):
         config, secrets = None, {}
         params = (batch.seed, batch.budget, batch.interval) if batch else self.home.params()
         resume = batch.folder if batch else False
-        if mode != "offline":
-            if self.models.is_dirty():
-                self.switch(1)
-                QMessageBox.information(self, "有未保存的更改", "请先保存当前模型配置，再启动实验。")
-                return
-            try:
-                config = read_config()
-                validate_config(config)
-            except (ValueError, OSError, KeyError, TypeError) as exc:
-                self.switch(1)
-                self.models.fields["model"].setFocus()
-                QMessageBox.information(self, "请先配置模型", str(exc))
-                return
-            confirm = Confirm(self, mode, config, params, resume)
-            accepted = confirm.exec()
-            secrets = confirm.take()
-            confirm.deleteLater()
-            if not accepted:
-                secrets.clear()
-                return
+        if mode not in ("pilot", "full", "check"):
+            return
+        if self.models.is_dirty():
+            self.switch(1)
+            QMessageBox.information(self, "有未保存的更改", "请先保存当前模型配置，再启动实验。")
+            return
+        try:
+            config = read_config()
+            validate_config(config)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            self.switch(1)
+            self.models.fields["model"].setFocus()
+            QMessageBox.information(self, "请先配置模型", str(exc))
+            return
+        confirm = Confirm(self, mode, config, params, resume)
+        accepted = confirm.exec()
+        secrets = confirm.take()
+        confirm.deleteLater()
+        if not accepted:
+            secrets.clear()
+            return
 
         dialog = Running(self, (mode, config, secrets, *params, resume))
         status, path, note = dialog.run()

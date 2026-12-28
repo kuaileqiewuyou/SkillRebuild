@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QDialog, QLineEdit, QProgressBar, QWidget
 from . import jobs
 from .theme import button, divider, label, row, scroll, vbox
 from .workbench import MODES
-from skillrebuild.model_config import ROLES, comparable
+from skillrebuild.model_config import ROLES, comparable, local_endpoints
 from skillrebuild.model_study import Plan
 from skillrebuild.quiz_model import ModelError
 
@@ -30,7 +30,9 @@ class Confirm(QDialog):
             headline = f"{MODES[mode][0]}   ·   最多 {plan.upper:,} 次模型请求"
             caption = (
                 f"题序种子 {plan.seed}，每组预算 {plan.limit}，观测点 {', '.join(map(str, plan.points))}。"
-                "只发送内置练习和相应说明卡。"
+                f"开发阶段共调用目标 Agent {plan.limit * 2 * plan.trials * len(plan.skills)} 次。"
+                "目标模型接收自建 Skill 和题目。影子模型根据开发题、最终答案和本组记录编写 Skill。"
+                "生成的版本保存在本机。"
             )
         body.addWidget(label(headline, "section"))
         body.addWidget(label(caption, "muted", True))
@@ -71,7 +73,10 @@ class Confirm(QDialog):
                     True,
                 )
             )
-        note = label("远程服务可能收费。请核对以上模型和服务地址。", wrap=True)
+        warning = ("均为本机接口。请确认推理服务也在本地运行。"
+                   if local_endpoints(config) else
+                   "含非本机接口，题目与对应角色的材料将发送至所选服务，可能收费。请与全本地实验分开记录。")
+        note = label(warning, wrap=True)
         note.setStyleSheet("color:#a45d10;")
         body.addWidget(note)
         foot = row()
@@ -165,11 +170,7 @@ class Running(QDialog):
         self.bar.setValue(done)
         if not self.stopping:
             self.title.setText(detail)
-            self.detail.setText(
-                "仅使用本地规则"
-                if self.mode == "offline"
-                else f"已处理 {done:,} 次   ·   上限 {upper:,} 次"
-            )
+            self.detail.setText(f"已处理 {done:,} 次   ·   上限 {upper:,} 次")
 
     def reject(self):
         if self.worker.isRunning():

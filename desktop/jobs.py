@@ -3,8 +3,11 @@
 from pathlib import Path
 import json
 
-# run_lab 在导入实验引擎前关闭跟踪，桌面端沿用同样的设置。
-from skillrebuild import run_lab
+import os
+
+for key in ("LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2", "LANGSMITH_TRACING", "LANGSMITH_TRACING_V2"):
+    os.environ[key] = "false"
+
 from langsmith import tracing_context
 
 from skillrebuild import model_outputs
@@ -30,15 +33,17 @@ class _LiveRecorder(Recorder):
         self.cancelled = cancelled
         self.reused = len(self.rows)
 
-    def ask(self, meta, sheet, sizes):
+    def _record(self, meta, sheet, sizes):
         _stop_if_requested(self.cancelled)
         replay = self.pos < self.reused
         # 底层先核对断点或落盘，再更新进度，停止时可保留刚收到的答卷。
-        ids = super().ask(meta, sheet, sizes)
+        record = super()._record(meta, sheet, sizes)
         title = SKILLS[meta["skill"]]["title"]
         stage = "核对断点" if replay else meta["stage"]
-        self.progress(self.pos, self.upper, f"{title} · 第 {meta['trial']} 次 · {stage}")
-        return ids
+        self.progress(
+            self.pos, self.upper, f"{title} · 第 {meta['trial']} 次 · {stage} · {meta['purpose']}"
+        )
+        return record
 
 
 def _check(client, config, progress, cancelled):
@@ -65,26 +70,12 @@ def _check(client, config, progress, cancelled):
     return None, f"{total} 个模型配置均已通过连接检查。"
 
 
-def _offline(seed, budget, progress, cancelled):
-    progress(0, 2, "正在运行离线规则模拟")
-    _stop_if_requested(cancelled)
-    data = run_lab.run_experiment(seed, budget)
-    progress(1, 2, "正在保存报告和明细")
-    _stop_if_requested(cancelled)
-    path = run_lab.save_report(data, run_lab.ROOT / "实验结果")
-    progress(2, 2, "规则模拟已完成")
-    return path, f"规则模拟已完成，共 {data['development_calls']} 次本地开发调用。"
-
-
 def run_job(mode, config, secrets, seed, budget, interval, resume, progress, cancelled):
     """返回 (HTML 报告路径或 None, 结果摘要)。请求上限可能高于实际用量。"""
-    if mode not in ("offline", "check", "pilot", "full"):
+    if mode not in ("check", "pilot", "full"):
         raise ValueError("请选择有效的实验模式。")
     _stop_if_requested(cancelled)
     with tracing_context(enabled=False):
-        if mode == "offline":
-            return _offline(seed, budget, progress, cancelled)
-
         client = Classroom(config, secrets)
         try:
             if mode == "check":
@@ -115,6 +106,9 @@ def run_job(mode, config, secrets, seed, budget, interval, resume, progress, can
             _stop_if_requested(cancelled)
             path = report(folder, study, skills, config)
             message = f"实验完成，本次发送 {rec.pos - rec.reused} 次请求"
+            invalid = sum(bool(r.get("draft", {}).get("error")) for r in rec.rows)
+            if invalid:
+                message += f"，{invalid} 次撰写无效，请查看 Skill 版本"
             if rec.reused:
                 message += f"，复用 {rec.reused} 条已有记录"
             return path, message + "。"

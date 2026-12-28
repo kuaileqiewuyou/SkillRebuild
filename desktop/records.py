@@ -1,6 +1,7 @@
 """Native history browser, read-only CSV viewer and export actions."""
 
 import csv
+from html import escape
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices, QColor
@@ -12,6 +13,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QTableView,
     QTableWidget,
     QTableWidgetItem,
@@ -57,7 +59,9 @@ class CsvData(QAbstractTableModel):
 
     def data(self, index, role):
         if index.isValid() and role in (Qt.DisplayRole, Qt.ToolTipRole):
-            return self.view[index.row()][index.column()]
+            text = self.view[index.row()][index.column()]
+            # Tooltips may otherwise interpret model-provided text as HTML.
+            return text if role == Qt.DisplayRole else "<pre>" + escape(text) + "</pre>"
 
     def headerData(self, section, orientation, role):
         if role == Qt.DisplayRole:
@@ -100,7 +104,9 @@ class Details(QDialog):
         box.addWidget(self.grid, 1)
         info = "原始 CSV 只读预览。悬停可查看完整内容。"
         if batch.mode != "offline":
-            info += "模型角色 original、plain、basic、review 分别为原始技能、无技能、逐轮更新、历史复查。"
+            info += (
+                "角色 original、plain、basic、review 分别为目标 Agent、无技能对照、基线影子和 RSI 影子。"
+            )
         box.addWidget(label(info, "muted", True))
         self.files.currentIndexChanged.connect(self.read)
         self.query.textChanged.connect(self.filter)
@@ -126,6 +132,119 @@ class Details(QDialog):
         if self.table is not None:
             self.table.filter(self.query.text())
             self.count.setText(f"{self.table.rowCount():,} 行")
+
+
+class SkillVersions(QDialog):
+    """只显示模型在本批次写下的文字，不解析 Markdown，不访问外部资源。"""
+
+    def __init__(self, parent, batch):
+        super().__init__(parent)
+        self.setWindowTitle(f"Skill 版本  ·  {batch.title}  ·  {batch.created:%Y-%m-%d %H:%M:%S}")
+        self.resize(min(1040, parent.window().width()), min(715, parent.window().height()))
+        body = vbox(self, 22, 12)
+        path = batch.folder / "Skill版本.csv"
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("未找到此批次的版本记录。")
+        self.runs = {}
+        required = {
+            "技能",
+            "重复序号",
+            "方法",
+            "目标调用",
+            "差异说明",
+            "候选Skill",
+            "决策",
+            "保留Skill",
+            "失败类型",
+        }
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream, strict=True)
+            if not required.issubset(reader.fieldnames or ()):
+                raise ValueError("版本记录缺少必要字段。")
+            for record in reader:
+                if None in record or None in record.values():
+                    raise ValueError("版本记录的字段数量异常。")
+                key = (record["技能"], record["重复序号"], record["方法"])
+                self.runs.setdefault(key, []).append(record)
+        if not self.runs:
+            raise ValueError("此批次尚无可用的版本记录。")
+
+        header = row(10)
+        header.addWidget(label("影子 Agent", "section"))
+        self.run = QComboBox()
+        self.run.setAccessibleName("技能、题序与方法")
+        skills = {"tide": "潮位分区", "flag": "旗语译码", "buoy": "浮标统计"}
+        methods = {"basic": "基线", "review": "RSI", "逐轮更新": "基线", "历史复查": "RSI"}
+        for skill, trial, method in self.runs:
+            text = f"{skills.get(skill, skill)}   /   第 {trial} 次题序   /   {methods.get(method, method)}"
+            self.run.addItem(text)
+        header.addWidget(self.run, 1)
+        self.previous = button("上一轮", lambda: self.round.setCurrentIndex(self.round.currentIndex() - 1))
+        self.next = button("下一轮", lambda: self.round.setCurrentIndex(self.round.currentIndex() + 1))
+        self.round = QComboBox()
+        self.round.setAccessibleName("目标调用次数")
+        self.round.setMinimumWidth(130)
+        header.addWidget(self.previous)
+        header.addWidget(self.round)
+        header.addWidget(self.next)
+        body.addLayout(header)
+        status = row()
+        status.addWidget(label("差异说明", "section"))
+        self.decision = label("", "tag")
+        status.addWidget(self.decision)
+        status.addStretch()
+        status.addWidget(label("只读预览  ·  纯文本", "muted"))
+        body.addLayout(status)
+        self.analysis = self.text_view("差异说明与失败类型")
+        self.analysis.setMaximumHeight(126)
+        body.addWidget(self.analysis, 1)
+        versions = row(14)
+        self.candidate = self.text_view("候选 Skill")
+        self.kept = self.text_view("本轮保留的 Skill")
+        for title, view in (("模型生成的候选 Skill", self.candidate), ("本轮保留的 Skill", self.kept)):
+            pane = QWidget()
+            col = vbox(pane, 0, 9)
+            col.addWidget(label(title, "section"))
+            col.addWidget(view)
+            versions.addWidget(pane, 1)
+        body.addLayout(versions, 3)
+        self.run.currentIndexChanged.connect(self.switch_run)
+        self.round.currentIndexChanged.connect(self.show_round)
+        self.switch_run(0)
+
+    @staticmethod
+    def text_view(title):
+        view = QPlainTextEdit()
+        view.setReadOnly(True)
+        view.setAccessibleName(title)
+        view.setStyleSheet(
+            "QPlainTextEdit { background:#f8faff; padding:10px; border-radius:8px; border:1px solid #e0e6f0; }"
+        )
+        return view
+
+    def switch_run(self, index):
+        self.entries = list(self.runs.values())[index]
+        self.round.blockSignals(True)
+        self.round.clear()
+        for entry in self.entries:
+            self.round.addItem(f"第 {entry['目标调用']} 次调用")
+        self.round.setCurrentIndex(len(self.entries) - 1)
+        self.round.blockSignals(False)
+        self.show_round(self.round.currentIndex())
+
+    def show_round(self, index):
+        self.previous.setEnabled(index > 0)
+        self.next.setEnabled(index < len(self.entries) - 1)
+        current = self.entries[index]
+        self.decision.setText(current["决策"] or "未记录决策")
+        note = current["差异说明"] or "本轮未生成有效差异说明。"
+        if current.get("决策依据"):
+            note += "\n决策依据  " + current["决策依据"]
+        if current["失败类型"] and current["失败类型"] != current.get("决策依据"):
+            note += "\n失败类型  " + current["失败类型"]
+        self.analysis.setPlainText(note)
+        self.candidate.setPlainText(current["候选Skill"] or "本轮未生成有效候选。")
+        self.kept.setPlainText(current["保留Skill"] or "本轮结束后 Skill 仍为空。")
 
 
 class Records(QWidget):
@@ -174,7 +293,12 @@ class Records(QWidget):
         self.panel, box = card(20, 14)
         body.addWidget(self.panel)
         self.caption = label("", "section")
-        box.addWidget(self.caption)
+        caption_row = row()
+        caption_row.addWidget(self.caption)
+        caption_row.addStretch()
+        self.skill_button = button("Skill 版本", self.show_skills, "primary")
+        caption_row.addWidget(self.skill_button)
+        box.addLayout(caption_row)
         self.summary = label("", "muted", True)
         box.addWidget(self.summary)
         self.values = []
@@ -257,8 +381,12 @@ class Records(QWidget):
         if not b:
             return
         self.caption.setText("最终相对恢复率" if b.complete else "未完成的实验")
+        version_file = b.folder / "Skill版本.csv"
+        with_skills = b.mode != "offline" and version_file.is_file() and not version_file.is_symlink()
+        self.skill_button.setVisible(with_skills)
+        methods = "蓝色为基线影子，绿色为 RSI 影子。" if with_skills else "蓝色为逐轮更新，绿色为历史复查。"
         self.summary.setText(
-            "按题序取有效均值，蓝色为逐轮更新，绿色为历史复查。"
+            "按题序取有效均值，" + methods
             if b.complete
             else "继续时将核对模型配置与参数，并复用已保存的有效响应。"
         )
@@ -268,8 +396,6 @@ class Records(QWidget):
         for i, val in enumerate(self.values):
             val.setVisible(i < len(metrics))
             if i < len(metrics):
-                from html import escape
-
                 name, a, c = metrics[i]
                 val.setText(
                     f'<b>{escape(name)}</b><br><span style="color:{BLUE};font-size:17px">{pct(a)}</span>'
@@ -284,6 +410,15 @@ class Records(QWidget):
     def details(self, *_):
         if self.batch and self.batch.complete:
             Details(self, self.batch).exec()
+
+    def show_skills(self):
+        try:
+            dialog = SkillVersions(self, self.batch)
+        except (OSError, ValueError, csv.Error) as exc:
+            QMessageBox.warning(self, "无法打开 Skill 版本", f"请检查本批次的 Skill版本.csv。{exc}")
+            return
+        dialog.exec()
+        dialog.deleteLater()
 
     def export(self):
         from tools.export_records import export

@@ -53,7 +53,7 @@ def main():
         from desktop.selftest import check
 
         return check(app)
-    lock = QLockFile(str(root / ".skillrebuild.lock"))
+    lock = QLockFile(str(root / ".skillrebuild-agents.lock"))
     if not lock.tryLock(100):
         QMessageBox.information(
             None, "SkillRebuild", "应用已在运行，或当前目录不可写。请检查任务栏和项目目录。"

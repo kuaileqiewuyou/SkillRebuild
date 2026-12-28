@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>四组模型评测 · SkillRebuild</title>
+<title>海洋练习四组对照 · SkillRebuild</title>
 <style>
 *{box-sizing:border-box}
 :root{--ink:#122f41;--muted:#526b7b;--blue:#365ac9;--green:#00786c;--line:#dae4ea;--bg:#f2f6f8;--warn:#8b4a0e}
@@ -83,6 +83,17 @@ summary{font-weight:650;font-size:16px}
 #log td:nth-child(4){width:34%}
 #log td:nth-child(6){width:18%}
 #log td:nth-child(1),#log td:nth-child(5){white-space:nowrap}
+#log td.versions{white-space:normal;padding:0 12px 11px;text-align:left}
+#log .version-row:hover{background:white}
+#log .versions summary{color:var(--blue);font-size:14px;padding:7px 0}
+.version-body{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.version-body section{min-width:0;padding:12px 15px;border-radius:8px;background:#f4f7fc}
+.version-body section:last-child{background:#eff8f6}
+.version-body p{grid-column:1/-1}
+.version-body pre,.version-body p{white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:plaintext}
+.version-body pre{font:inherit;line-height:1.8;margin:5px 0 0}
+.roles{margin-bottom:16px}
+.roles summary{font-size:14px}
 #usage td:nth-child(2),#usage th:nth-child(2){text-align:left;max-width:210px;white-space:normal;overflow-wrap:anywhere}
 footer{padding:18px 0 28px}
 .links{gap:8px 20px;font-size:14px}
@@ -97,7 +108,7 @@ footer{padding:18px 0 28px}
   .intro{padding:18px 0 12px}h1{font-size:25px}h2{font-size:17px}
   .panel{padding:14px}.row{gap:8px}.snapshot{gap:12px}.section{margin-top:12px}
   .readout{font-size:13px}.readout strong{font-size:14px}.context{margin:12px 0}
-  th,td{padding:8px}.legend{gap:12px}
+  th,td{padding:8px}.legend{gap:12px}.version-body{grid-template-columns:1fr}
 }
 @media print{
   body{background:white}.panel{break-inside:avoid}.download,.links{display:none}
@@ -120,10 +131,15 @@ footer{padding:18px 0 28px}
 </div></header>
 <main>
   <div class="row intro">
-    <div><h1>四组模型评测</h1><p class="small" id="setup"></p></div>
+    <div><h1>海洋练习四组对照</h1><p class="small" id="setup"></p></div>
     <a class="download" href="评分汇总.csv" download>下载评分汇总 ↓</a>
   </div>
   <div class="warnings" id="warnings"></div>
+  <details class="panel roles">
+    <summary>四个角色如何参与同一组练习？</summary>
+    <p class="note">目标 Agent 按项目自建的课堂说明答题。无技能对照使用基础模型直接答题。两组影子 Agent 分别从空白学习卡开始，依据开发题、目标的最终答案与自己的作答，独立编写和更新 SKILL.md。模型生成的内容仅作为课堂答题说明使用。</p>
+    <p class="note">基线组按当前题比较候选版本。RSI 组还复查此前通过的功能项，若候选导致旧项退化且总分没有提高，则回退。两个组按相同题序使用相同的目标调用预算，各次题序之间独立运行。所有开发结束后，四组用同一批留出题统一评分。比较两种方法时，还应核对模型配置与实际用量。</p>
+  </details>
   <nav id="skills" class="tabs" aria-label="选择练习"></nav>
   <div class="row context">
     <p class="small" id="context"></p>
@@ -131,7 +147,7 @@ footer{padding:18px 0 28px}
   </div>
   <div class="snapshot">
     <figure class="panel">
-      <div class="row"><h2>相对能力恢复率</h2><div class="legend"><span class="basic">逐轮更新</span><span class="review">历史复查</span></div></div>
+      <div class="row"><h2>相对能力恢复率</h2><div class="legend"><span class="basic">影子 Agent · 基线</span><span class="review">影子 Agent · RSI</span></div></div>
       <div id="chart"></div>
       <figcaption id="readout" class="row readout" aria-live="polite"></figcaption>
     </figure>
@@ -147,10 +163,10 @@ footer{padding:18px 0 28px}
     <p class="note" id="scope"></p>
   </section>
   <details class="panel section" id="history">
-    <summary id="logTitle">逐轮查看决定与失败项</summary>
+    <summary id="logTitle">逐轮查看 Skill 版本与失败项</summary>
     <div class="row">
       <div class="buttons switch" id="methods" aria-label="选择更新方法"></div>
-      <div class="links"><a href="开发记录.csv" download>开发记录 ↓</a><a href="功能项.csv" download>功能项 ↓</a></div>
+      <div class="links"><a href="Skill版本.csv" download>Skill 版本 ↓</a><a href="开发记录.csv" download>开发记录 ↓</a><a href="功能项.csv" download>功能项 ↓</a></div>
     </div>
     <p class="note" id="losses"></p>
     <div class="scroll"><table id="log" aria-label="开发题与每轮更新记录"></table></div>
@@ -159,7 +175,7 @@ footer{padding:18px 0 28px}
     <div class="row"><h2>整批模型用量</h2><a class="small" href="模型用量.csv" download>模型用量 ↓</a></div>
     <p id="totals" class="note"></p>
     <div class="scroll"><table id="usage" aria-label="各角色各阶段模型请求与词元统计"></table></div>
-    <p class="note">原始技能在开发阶段的调用量合计了两种更新方法、全部技能和题序。曲线横轴只计所选题序中每种方法的目标调用，留出评分另计。</p>
+    <p class="note">目标 Agent 的开发调用量覆盖两种方法、全部练习和题序。横轴只计当前练习和题序下每组的开发目标调用次数。影子 Agent 编写和复核学习卡消耗的请求计入各自的开发用量，留出评分单独统计。</p>
   </section>
   <details class="panel section">
     <summary>如何读懂恢复率和达标次数</summary>
@@ -173,7 +189,7 @@ footer{padding:18px 0 28px}
 "use strict";
 const $ = id => document.getElementById(id);
 const data = JSON.parse($("data").textContent);
-const names = {original:"原始技能",plain:"无技能",basic:"逐轮更新",review:"历史复查"};
+const names = {original:"目标 Agent",plain:"无技能对照",basic:"影子 Agent · 基线",review:"影子 Agent · RSI"};
 const methods = ["basic","review"], roles = Object.keys(names);
 const pct = v => Number.isFinite(v) ? (100*v).toFixed(1)+"%" : "不适用";
 const num = n => Number.isFinite(n) ? n.toLocaleString("zh-CN") : "—";
@@ -221,7 +237,9 @@ function showTotals() {
   const warn = msg => $("warnings").append(make("p",msg));
   if(data.mode==="协议自测") warn("当前为协议自测。模拟响应只用于验证程序，不能作为真实模型的实验结果。");
   else if(data.mode!=="完整实验") warn("当前为小规模试跑。结果只供检查流程，不能替代完整实验。");
+  if(data.local_endpoints===false) warn("此批使用了非本机推理接口，请与全本地实验分开记录。");
   if(!data.comparable) warn("四组模型配置不一致，分数差异可能来自模型或参数。此批不适合作为同条件对照。");
+  if(data.write_errors) warn("有 "+num(data.write_errors)+" 次撰写未得到有效候选。可在逐轮记录中查看原因及该轮保留的版本。");
   if(data.invalid_dev || data.invalid_test) warn("检测到格式异常。开发阶段有 "+data.invalid_dev+" 个无效选项，留出评分有 "+data.invalid_test+" 个无效选项（按错题计）。请结合逐题结果核查，尤其注意两组参照得分。");
   if(missing) warn(num(missing)+" 次请求缺少完整用量。下表仅汇总已返回的 Token，缺失部分不计作零。");
   put("mode","海洋练习 · "+data.mode);
@@ -234,8 +252,10 @@ function showTotals() {
     if(u.missing) row.lastChild.className="warning";
   }
   const all = sum("calls"), tokens=sum("total_tokens");
+  const drafting=Number.isFinite(data.writes)
+    ? "其中影子 Agent 撰写学习卡 "+num(data.writes)+" 次，未得到有效候选 "+num(data.write_errors)+" 次。" : "";
   put("totals","全部角色共调用 "+num(all)+" 次，"+(missing===all && !tokens ?
-    "未收到 Token 总量。" : (missing ? "已知用量为 " : "总用量为 ")+num(tokens)+" Token。"));
+    "未收到 Token 总量。" : (missing ? "已知用量为 " : "总用量为 ")+num(tokens)+" Token。")+drafting);
 }
 function showScores(){
   const {title,total,runs} = skill();
@@ -274,17 +294,42 @@ function showCards(){
     ref.append(make("b",r[m]+" / "+total)); return ref;
   }));
 }
+function addVersion(body, s) {
+  const row = body.insertRow();
+  row.className = "version-row";
+  const cell = row.insertCell();
+  cell.colSpan = 7;
+  cell.className = "versions";
+  const details = make("details"), panel = make("div",null,"version-body");
+  const title = "第 "+s.calls+" 轮 · "+(s.writing_error ? "查看撰写异常和保留版本" : "查看差异说明与 Skill 版本");
+  details.append(make("summary", title));
+  // Learning cards and notes are untrusted display text, including any Markdown or HTML.
+  panel.append(make("p", "差异说明　"+(s.analysis || "本轮未提供差异说明。")));
+  if (s.writing_error) panel.append(make("p","撰写异常　"+s.writing_error,"warning"));
+  for (const [heading, text] of [
+    ["本轮候选", s.candidate || "本轮未生成有效候选。"],
+    ["决定后保留的 SKILL.md", s.retained || "当前版本为空，答题时不加载学习卡。"]
+  ]) {
+    const section=make("section");
+    section.append(make("h3",heading),make("pre",text));
+    panel.append(section);
+  }
+  details.append(panel);
+  cell.append(details);
+}
 function showHistory(){
   toggle("methods",method);
   const r = run(), m=methods[method], item=r[m];
-  put("logTitle",skill().title+" · 第 "+r.trial+" 次的逐轮决定与失败项");
-  put("losses",names[m]+"组共复查 "+item.checks+" 个此前通过的功能项，发生 "+item.lost+
-    " 次退化，退化率为 "+pct(item.checks ? item.lost/item.checks : null)+"。同一项可分轮重复计入。");
+  put("logTitle",skill().title+" · 第 "+r.trial+" 次的 Skill 版本与逐轮决定");
+  put("losses","此前通过的功能项累计检查 "+item.checks+" 项次，决定后发生 "+item.lost+
+    " 次退化，退化率为 "+pct(item.checks ? item.lost/item.checks : null)+"。同一项可分轮重复计入。"+
+    (m==="basic" ? "基线组的历史功能项仅用于统计。" : "RSI 组在版本选择时复查历史功能项。"));
   const body=table("log",["调用","开发题与目标回答","决定","说明","通过 / 总计","失败情况","退化数"]);
   for (const s of item.rounds){
     const row=appendRow(body,[s.calls,s.question,s.decision,s.note,s.passed+" / "+s.count,s.failures||"—",s.regressed]);
     row.cells[1].append(make("span","目标回答　"+(s.target||"—"),"sub"));
     if(s.regressed) row.lastChild.className="warning";
+    addVersion(body,s);
   }
 }
 function draw(){

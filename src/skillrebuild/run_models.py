@@ -59,7 +59,7 @@ def main():
         selected.setdefault(cfg["agents"][role], role)
         print(f"{ROLES[role]}  →  {p['model']}  ·  {urlsplit(p['base_url']).netloc}")
     if args.mode == "menu":
-        print("\n1  试跑一项练习（最多 18 次请求）\n2  完整实验\n3  继续未完成的试跑\n4  继续未完成的完整实验")
+        print(f"\n1  试跑一项练习（最多 {Plan(True,args.seed,args.budget,args.step).upper} 次请求）\n2  完整实验\n3  继续未完成的试跑\n4  继续未完成的完整实验")
         choice = input("请选择序号，直接回车退出：").strip()
         if choice not in ("1","2","3","4"):
             return 0
@@ -74,7 +74,7 @@ def main():
         preflight(plan)
         if args.resume:
             print("将先复用已有成功记录。上次未收到响应的请求可能已由服务计费。")
-    print("只发送内置虚构题目和相应说明卡。使用远程服务可能产生费用。")
+    print("检查只发送数字题。实验会发送自建课堂题目、对应角色的说明、作答反馈与学习笔记。远程推理可能收费。")
     if input("确认调用请键入 YES，直接回车取消：").strip().upper() != "YES":
         print("已取消，未调用模型。")
         return 0
@@ -104,6 +104,7 @@ def main():
             skills = study.run()
             path = report(folder, study, skills, cfg)
             print(f"完成，共 {record.pos} 次模型请求。报告位置\n{path}")
+            print("无效笔记次数", sum(bool(r.get("draft",{}).get("error")) for r in record.rows))
             if args.open:
                 webbrowser.open(path.as_uri())
     finally:

@@ -30,7 +30,7 @@ def preview():
     for view, name in [(0, "home"), (1, "models"), (2, "records"), (0, "small")]:
         if name == "small":
             window.resize(1000, 625)
-            window.home.change(2)
+            window.home.modes["full"].click()
         window.switch(view)
         app.processEvents()
         app.processEvents()

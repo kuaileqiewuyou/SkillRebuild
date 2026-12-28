@@ -164,6 +164,7 @@ class ResultPlot(QFrame):
         side.addStretch()
         side.addWidget(self.point)
         self.values = []
+        self.series_names = []
         for title, color in (("逐轮更新", BLUE), ("历史复查", TEAL)):
             side.addSpacing(7)
             key = row(6)
@@ -171,7 +172,8 @@ class ResultPlot(QFrame):
             dot.setFixedSize(9, 9)
             dot.setStyleSheet(f"background:{color}; border-radius:4px;")
             key.addWidget(dot)
-            key.addWidget(label(title, "muted"))
+            self.series_names.append(label(title, "muted"))
+            key.addWidget(self.series_names[-1])
             key.addStretch()
             side.addLayout(key)
             val = label("", "value")
@@ -190,6 +192,11 @@ class ResultPlot(QFrame):
         self.mode.setVisible(batch is not None)
         self.detail.setVisible(batch is not None)
         self.mode.setText(batch.title if batch else "")
+        modern = batch and (batch.folder / "Skill版本.csv").is_file()
+        for widget, name in zip(
+            self.series_names, ("影子 · 基线", "影子 · RSI") if modern else ("逐轮更新", "历史复查")
+        ):
+            widget.setText(name)
         self.time.setText(batch.created.strftime("%Y-%m-%d  %H:%M") if batch else "")
         self.canvas.setVisible(bool(self.data))
         self.empty.setVisible(not self.data)

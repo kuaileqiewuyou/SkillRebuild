@@ -21,7 +21,6 @@ from skillrebuild.quiz_model import Classroom, ModelError
 class JobTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
-        self.enterContext(patch.object(jobs.run_lab, "ROOT", self.root))
         self.enterContext(patch.object(model_outputs, "OUTPUT", self.root / "模型结果"))
         self.events = []
         self.sent = []
@@ -44,6 +43,8 @@ class JobTests(unittest.TestCase):
         text = body["messages"][-1]["content"]
         count = re.search(r"请依次返回 (\d+) 个", text)
         ids = [1] * int(count[1]) if count else [2]
+        if "SKILL.md" in body["messages"][0]["content"]:
+            ids = {"analysis": "测试差异", "skill": f"测试课堂笔记第{len(self.sent)}轮"}
         return httpx.Response(
             200, json={"choices": [{"message": {"content": json.dumps(ids)}}], "model": body["model"]}
         )
@@ -61,19 +62,16 @@ class JobTests(unittest.TestCase):
         )
         return jobs.run_job(mode, **{**params, **opts})
 
-    def test_offline(self):
-        path, message = self.job("offline")
-        self.assertTrue(path.is_file())
-        self.assertEqual(len(list(path.parent.glob("*.csv"))), 3)
-        self.assertIn("216", message)
-        self.assertEqual(self.events[-1][:2], (2, 2))
+    def test_no_rule_fallback(self):
+        for invalid in ("offline", "unknown"):
+            with self.assertRaises(ValueError):
+                self.job(invalid)
+        self.assertFalse(list(self.root.iterdir()))
         self.factory.assert_not_called()
 
-    def test_cancel_before_save_and_reject_unknown_mode(self):
+    def test_cancel_before_start(self):
         with self.assertRaises(jobs.Cancelled):
-            self.job("offline", budget=1, cancelled=lambda: len(self.events) >= 2)
-        with self.assertRaises(ValueError):
-            self.job("unknown")
+            self.job("full", cancelled=lambda: True)
         self.assertFalse(list(self.root.iterdir()))
         self.factory.assert_not_called()
 
@@ -121,12 +119,12 @@ class JobTests(unittest.TestCase):
         self.assertIn("复用 3 条", message)
         lines = (folder / "逐次调用.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(lines), len(self.sent))
-        self.assertEqual(self.events[-1][:2], (len(lines), 18))
-        self.assertLessEqual(len(lines), 18)
+        self.assertEqual(self.events[-1][:2], (len(lines), 22))
+        self.assertLessEqual(len(lines), 22)
         self.assertIn("留出评分", self.events[-1][2])
         self.events.clear()
         self.job("pilot", interval=1)
-        self.assertEqual(self.events[0][:2], (0, 20))
+        self.assertEqual(self.events[0][:2], (0, 24))
 
     def test_resume_exact_batch(self):
         for limit in (2, 5):
@@ -145,9 +143,9 @@ class JobTests(unittest.TestCase):
     def test_full(self):
         path, _ = self.job("full", budget=1)
         self.assertTrue(path.is_file())
-        self.assertEqual(len(list(path.parent.glob("*.csv"))), 5)
-        self.assertEqual(self.events[-1][:2], (len(self.sent), 270))
-        self.assertLessEqual(len(self.sent), 270)
+        self.assertEqual(len(list(path.parent.glob("*.csv"))), 6)
+        self.assertEqual(self.events[-1][:2], (len(self.sent), 288))
+        self.assertLessEqual(len(self.sent), 288)
 
 
 if __name__ == "__main__":
