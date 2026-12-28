@@ -25,6 +25,7 @@ Thumbs.db
 ~$*
 
 # 运行数据与实验记录工作簿
+/.skillrebuild.lock
 /实验结果/
 /模型结果/
 /outputs/

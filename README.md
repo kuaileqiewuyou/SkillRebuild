@@ -6,6 +6,8 @@ SkillRebuild 用潮位分区、旗语译码和浮标统计三项自建练习，�
 
 ## 从这里开始
 
+Windows 桌面版把模型配置、实验运行、恢复曲线和批次明细放在同一个窗口。已有打包文件时，打开 `desktop\dist\SkillRebuild\SkillRebuild.exe`。从仓库重新构建可参考[桌面版说明](desktop/README.md)。下方命令行入口仍可使用。
+
 已验证的环境为 Windows、Python 3.13。首次使用时，在项目根目录打开 PowerShell。
 
 ```powershell
