@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>四组模型评测 · SkillRebuild</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#122f41;--muted:#526b7b;--blue:#365ac9;--green:#00786c;--line:#dae4ea;--bg:#f2f6f8;--warn:#8b4a0e}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.6 "Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+header{background:white;border-bottom:1px solid var(--line)}
+main,.mast{width:min(1184px,100%);margin:auto;padding:0 30px}
+.row,.brand,.tabs,.legend,.buttons,.links{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.row{justify-content:space-between}
+.mast{min-height:64px;padding-block:12px}
+.brand{font-size:19px;letter-spacing:-.4px;font-weight:700;gap:10px}
+.brand svg{width:31px;height:31px}
+.small,.note,footer{font-size:13px;color:var(--muted)}
+h1,h2,h3,p,figure{margin:0}
+h1{font-size:29px;letter-spacing:-.7px;line-height:1.36}
+h2{font-size:18px}
+h3{font-size:15px}
+.intro{padding:26px 0 18px}
+.intro p{margin-top:5px}
+button,select,summary,a{font:inherit;cursor:pointer;outline-offset:3px}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline}
+button,select,.download{background:white;border:1px solid var(--line);padding:7px 13px;border-radius:8px;color:var(--ink);font-size:14px;font-weight:550}
+select{max-width:100%}
+button:hover,select:hover,.download:hover{background:#edf3fa}
+.download:hover{text-decoration:none}
+.warnings{border-left:3px solid #c38435;background:#fff5e5;padding:10px 15px;margin-bottom:15px;color:#794209;font-size:14px}
+.warnings:empty{display:none}
+.tabs{gap:26px;border-bottom:1px solid #cbd9df}
+.tabs button{background:none;font-size:16px;border:0;border-radius:0;padding:8px 2px 11px;color:var(--muted);margin-bottom:-1px;border-bottom:3px solid transparent}
+.tabs button[aria-pressed=true]{color:var(--blue);font-weight:700;border-color:currentColor}
+.context{margin:16px 0}
+.snapshot{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(330px,1fr);gap:16px}
+.panel{background:white;border:1px solid var(--line);border-radius:14px;min-width:0;padding:20px 22px}
+.section{margin-top:16px}
+.legend{font-size:13px;gap:18px}
+.basic{color:var(--blue)}
+.review{color:var(--green)}
+.legend span:before{content:"";display:inline-block;width:19px;margin-right:6px;vertical-align:middle;border-top:3px solid currentColor}
+.legend .basic:before{border-top-style:dashed}
+#chart{margin-top:10px}
+#chart svg{width:100%;display:block;font-family:inherit}
+#chart text{font-size:12px;fill:var(--muted)}
+#chart text.threshold{fill:var(--warn);font-weight:700}
+#chart .pick{cursor:pointer}
+#chart .pick:focus-visible{outline:2px solid #7192e4;outline-offset:-2px}
+.empty{padding:75px 16px;text-align:center;background:#f6f9fb;border-radius:10px;color:var(--muted)}
+.readout{border-top:1px solid var(--line);padding-top:12px;gap:8px;font-size:14px}
+.readout strong{font-size:15px}
+.summary{display:flex;flex-direction:column}
+.summary .group{padding-block:14px}
+.summary .group+.group{border-top:1px solid var(--line)}
+.rate{font-size:31px;letter-spacing:-.7px;line-height:1.4;font-weight:700}
+.summary .first{font-size:14px}
+.summary .refs{margin-top:auto;background:#f3f7fa;border-radius:8px;padding:10px 13px;font-size:14px}
+.refs b{font-size:16px}
+.scroll{overflow:auto}
+table{border-collapse:collapse;width:100%;text-align:right;font-size:14px;white-space:nowrap;margin-top:12px}
+th,td{padding:10px 12px;border-bottom:1px solid #e6edf1}
+thead th{background:#f4f8fa;font-size:13px;font-weight:500;color:var(--muted)}
+tr th:first-child,tr td:first-child{text-align:left}
+tbody tr:last-child>*{border:0}
+tbody tr:hover{background:#f8fbfc}
+.here{background:#eef4ff;color:#284da8}
+td .sub{display:block;font-size:12px;color:var(--muted)}
+.note{margin-top:11px;line-height:1.85}
+.warning{color:var(--warn)}
+details.panel{padding-block:16px}
+summary{font-weight:650;font-size:16px}
+.switch{margin-top:12px;gap:4px}
+.switch button{padding:5px 10px;border-color:transparent;background:#f0f4f7;font-size:13px}
+.switch button[aria-pressed=true]{background:var(--ink);color:white}
+#log{min-width:760px;white-space:normal;text-align:left}
+#log th,#log td{vertical-align:top}
+#log td{overflow-wrap:anywhere}
+#log td:nth-child(2){width:24%}
+#log td:nth-child(4){width:34%}
+#log td:nth-child(6){width:18%}
+#log td:nth-child(1),#log td:nth-child(5){white-space:nowrap}
+#usage td:nth-child(2),#usage th:nth-child(2){text-align:left;max-width:210px;white-space:normal;overflow-wrap:anywhere}
+footer{padding:18px 0 28px}
+.links{gap:8px 20px;font-size:14px}
+@media(max-width:900px){
+  .snapshot{grid-template-columns:1fr}.panel{padding:16px}
+  main,.mast{padding-inline:18px}.rate{font-size:26px}
+}
+@media(max-width:540px){
+  main,.mast{padding-inline:12px}.mast{min-height:54px}
+  .brand{font-size:16px;gap:7px}.brand svg{width:26px;height:26px}
+  .mast .small{font-size:12px}.tabs{gap:16px}.tabs button{font-size:15px}
+  .intro{padding:18px 0 12px}h1{font-size:25px}h2{font-size:17px}
+  .panel{padding:14px}.row{gap:8px}.snapshot{gap:12px}.section{margin-top:12px}
+  .readout{font-size:13px}.readout strong{font-size:14px}.context{margin:12px 0}
+  th,td{padding:8px}.legend{gap:12px}
+}
+@media print{
+  body{background:white}.panel{break-inside:avoid}.download,.links{display:none}
+  .scroll{overflow:visible}table{font-size:11px}th,td{padding:5px}main,.mast{padding:0}
+}
+</style>
+</head>
+<body>
+<header><div class="mast row">
+  <div class="brand">
+    <svg viewBox="0 0 36 36" fill="none" aria-hidden="true">
+      <rect width="36" height="36" rx="11" fill="#11354a"/>
+      <path d="M6 22Q12 14 18 20T30 18" stroke="#65dece" stroke-width="2.7" stroke-linecap="round"/>
+      <path d="M6 28Q12 20 18 26T30 24" stroke="#fff" stroke-width="2.7" stroke-linecap="round"/>
+      <circle cx="23" cy="10" r="4" fill="#e6b670"/>
+    </svg>
+    SkillRebuild
+  </div>
+  <span class="small" id="mode"></span>
+</div></header>
+<main>
+  <div class="row intro">
+    <div><h1>四组模型评测</h1><p class="small" id="setup"></p></div>
+    <a class="download" href="评分汇总.csv" download>下载评分汇总 ↓</a>
+  </div>
+  <div class="warnings" id="warnings"></div>
+  <nav id="skills" class="tabs" aria-label="选择练习"></nav>
+  <div class="row context">
+    <p class="small" id="context"></p>
+    <div class="buttons"><label for="trial" class="small">题序</label><select id="trial"></select></div>
+  </div>
+  <div class="snapshot">
+    <figure class="panel">
+      <div class="row"><h2>相对能力恢复率</h2><div class="legend"><span class="basic">逐轮更新</span><span class="review">历史复查</span></div></div>
+      <div id="chart"></div>
+      <figcaption id="readout" class="row readout" aria-live="polite"></figcaption>
+    </figure>
+    <section class="panel summary">
+      <div class="row"><h2>本次最终结果</h2><span class="small" id="selected"></span></div>
+      <div id="cards"></div>
+      <div class="row refs" id="references"></div>
+    </section>
+  </div>
+  <section class="panel section">
+    <div class="row"><h2 id="tableTitle"></h2><a class="small" href="逐题结果.csv" download>逐题结果 ↓</a></div>
+    <div class="scroll"><table id="scores" aria-label="各次留出题答对数、均值、范围和首次达标次数"></table></div>
+    <p class="note" id="scope"></p>
+  </section>
+  <details class="panel section" id="history">
+    <summary id="logTitle">逐轮查看决定与失败项</summary>
+    <div class="row">
+      <div class="buttons switch" id="methods" aria-label="选择更新方法"></div>
+      <div class="links"><a href="开发记录.csv" download>开发记录 ↓</a><a href="功能项.csv" download>功能项 ↓</a></div>
+    </div>
+    <p class="note" id="losses"></p>
+    <div class="scroll"><table id="log" aria-label="开发题与每轮更新记录"></table></div>
+  </details>
+  <section class="panel section">
+    <div class="row"><h2>整批模型用量</h2><a class="small" href="模型用量.csv" download>模型用量 ↓</a></div>
+    <p id="totals" class="note"></p>
+    <div class="scroll"><table id="usage" aria-label="各角色各阶段模型请求与词元统计"></table></div>
+    <p class="note">原始技能在开发阶段的调用量合计了两种更新方法、全部技能和题序。曲线横轴只计所选题序中每种方法的目标调用，留出评分另计。</p>
+  </section>
+  <details class="panel section">
+    <summary>如何读懂恢复率和达标次数</summary>
+    <p class="note">相对能力恢复率 =（更新组答对数 − 无技能组答对数）÷（原始技能组答对数 − 无技能组答对数）。各组在同一批留出题上评分。更新组低于无技能组时可为负，超过原始技能组时可高于 100%。原始技能组得分不高于无技能组时，恢复率和首次达标次数均不适用。</p>
+    <p class="note">首次达标次数按已留存的观测点计算，取相对恢复率首次达到或超过 80% 时的累计目标调用次数。两点间的线段只表示趋势。预算内没有观测到达标时记为“未达”。达标后成绩仍可能下降。</p>
+  </details>
+  <footer>本报告仅描述本批自建海洋练习、模型配置及调用预算下的结果。CSV 文件与报告保存在同一目录。</footer>
+</main>
+<script id="data" type="application/json">__MODEL_RESULTS__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const data = JSON.parse($("data").textContent);
+const names = {original:"原始技能",plain:"无技能",basic:"逐轮更新",review:"历史复查"};
+const methods = ["basic","review"], roles = Object.keys(names);
+const pct = v => Number.isFinite(v) ? (100*v).toFixed(1)+"%" : "不适用";
+const num = n => Number.isFinite(n) ? n.toLocaleString("zh-CN") : "—";
+const mean = values => values.reduce((a,b)=>a+b,0)/values.length;
+const spread = (values, format=String) => {
+  const lo = Math.min(...values), hi = Math.max(...values);
+  return lo===hi ? format(lo) : format(lo)+" 至 "+format(hi);
+};
+const cost = result => !Number.isFinite(result.rate) ? "不适用" :
+  (result.first80 == null ? "未达" : result.first80+" 次");
+const make = (name, text, css="") => {
+  const el = document.createElement(name);
+  if(text != null) el.textContent = text;
+  if(css) el.className = css;
+  return el;
+};
+const put = (id,text) => $(id).textContent = text;
+function table(id, labels) {
+  const el = $(id);
+  el.replaceChildren();
+  const head = el.createTHead().insertRow();
+  for(const title of labels) {
+    const th = make("th", title); th.scope="col"; head.append(th);
+  }
+  return el.createTBody();
+}
+function appendRow(parent, values, css="") {
+  const row = parent.insertRow();
+  values.forEach((v,i) => {
+    const cell = make(i ? "td" : "th", v, i ? "" : css);
+    if(!i) cell.scope="row";
+    row.append(cell);
+  });
+  return row;
+}
+function toggle(id,index) {
+  Array.from($(id).children).forEach((b,i)=>b.setAttribute("aria-pressed",String(index===i)));
+}
+let current=0, order=0, method=1;
+const skill = () => data.skills[current], run = () => skill().runs[order];
+
+function showTotals() {
+  const sum = key => data.usage.reduce((n,row)=>n+(row[key]??0),0);
+  const missing = sum("missing");
+  const warn = msg => $("warnings").append(make("p",msg));
+  if(data.mode==="协议自测") warn("当前为协议自测。模拟响应只用于验证程序，不能作为真实模型的实验结果。");
+  else if(data.mode!=="完整实验") warn("当前为小规模试跑。结果只供检查流程，不能替代完整实验。");
+  if(!data.comparable) warn("四组模型配置不一致，分数差异可能来自模型或参数。此批不适合作为同条件对照。");
+  if(data.invalid_dev || data.invalid_test) warn("检测到格式异常。开发阶段有 "+data.invalid_dev+" 个无效选项，留出评分有 "+data.invalid_test+" 个无效选项（按错题计）。请结合逐题结果核查，尤其注意两组参照得分。");
+  if(missing) warn(num(missing)+" 次请求缺少完整用量。下表仅汇总已返回的 Token，缺失部分不计作零。");
+  put("mode","海洋练习 · "+data.mode);
+  put("setup",data.skills.length+" 项技能，每项 "+data.trials+" 次题序。每种更新方法在每次运行中最多调用目标 "+data.budget+" 次。");
+  const body = table("usage",["角色","模型","阶段","调用次数","输入 Token","输出 Token","合计 Token","缺失用量"]);
+  const units = (row,key) => row.missing>0 && row.missing===row.calls && !row[key] ? "—" : num(row[key]);
+  for (const u of data.usage) {
+    const row=appendRow(body,[names[u.role],data.models[u.role],u.stage,num(u.calls),
+      units(u,"prompt_tokens"),units(u,"completion_tokens"),units(u,"total_tokens"),num(u.missing)],u.role);
+    if(u.missing) row.lastChild.className="warning";
+  }
+  const all = sum("calls"), tokens=sum("total_tokens");
+  put("totals","全部角色共调用 "+num(all)+" 次，"+(missing===all && !tokens ?
+    "未收到 Token 总量。" : (missing ? "已知用量为 " : "总用量为 ")+num(tokens)+" Token。"));
+}
+function showScores(){
+  const {title,total,runs} = skill();
+  put("tableTitle",title+" · 各组最终得分");
+  const body = table("scores",["组别", ...runs.map(r=>"第 "+r.trial+" 次"),"均值","范围","首次达 80%（按题序）"]);
+  for(const key of roles){
+    const main=methods.includes(key);
+    const hits = runs.map(r=>main?r[key].hits:r[key]);
+    const row = appendRow(body,[names[key],...hits,mean(hits).toFixed(2),spread(hits),
+      main ? runs.map(r=>cost(r[key])).join(" / ") : "—"],key);
+    row.cells[order+1].className="here";
+    if(main){
+      const rates=runs.map(r=>r[key].rate);
+      const valid=rates.filter(Number.isFinite);
+      const sub=[...rates.map(pct),valid.length ? pct(mean(valid)) : "不适用",
+        valid.length ? spread(valid,pct) : "不适用"];
+      sub.forEach((s,i)=>row.cells[i+1].append(make("span",s,"sub")));
+    }
+  }
+  const close=runs.some(r=>r.original>r.plain && r.original-r.plain<=2);
+  put("scope","每次共 "+total+" 道留出题。上行是答对题数，下行是相对能力恢复率。均值和范围只统计各自有效的数值。高亮列对应上方曲线。"+(close?" 有题序的两组参照得分仅相差 1 至 2 题，恢复率对单题变化敏感，优先核对原始得分。":""));
+}
+function showCards(){
+  const r = run(), total = skill().total;
+  put("selected","第 "+r.trial+" 次");
+  $("cards").replaceChildren();
+  for(const m of methods) {
+    const item = r[m], block=make("div",null,"group");
+    const top=make("div",null,"row"), bottom=make("div",null,"row");
+    top.append(make("h3",names[m],m),make("span","答对 "+item.hits+" / "+total+" 题","small"));
+    bottom.append(make("strong",pct(item.rate),"rate "+m),make("span","首次达 80%　"+cost(item),"first"));
+    block.append(top,bottom); $("cards").append(block);
+  }
+  $("references").replaceChildren(...roles.slice(0,2).map(m=>{
+    const ref=make("span",names[m]+" ");
+    ref.append(make("b",r[m]+" / "+total)); return ref;
+  }));
+}
+function showHistory(){
+  toggle("methods",method);
+  const r = run(), m=methods[method], item=r[m];
+  put("logTitle",skill().title+" · 第 "+r.trial+" 次的逐轮决定与失败项");
+  put("losses",names[m]+"组共复查 "+item.checks+" 个此前通过的功能项，发生 "+item.lost+
+    " 次退化，退化率为 "+pct(item.checks ? item.lost/item.checks : null)+"。同一项可分轮重复计入。");
+  const body=table("log",["调用","开发题与目标回答","决定","说明","通过 / 总计","失败情况","退化数"]);
+  for (const s of item.rounds){
+    const row=appendRow(body,[s.calls,s.question,s.decision,s.note,s.passed+" / "+s.count,s.failures||"—",s.regressed]);
+    row.cells[1].append(make("span","目标回答　"+(s.target||"—"),"sub"));
+    if(s.regressed) row.lastChild.className="warning";
+  }
+}
+function draw(){
+  const plot=$("chart"), caption=$("readout"), r=run();
+  const series = methods.map(m=>r[m].steps);
+  const points = Array.from(new Set(series.flat().map(s=>s.calls))).sort((a,b)=>a-b);
+  const values = series.flat().map(s=>s.rate).filter(Number.isFinite);
+  plot.replaceChildren(); caption.replaceChildren();
+  if(!values.length) {
+    plot.append(make("p","本次原始技能组的得分没有高于无技能组，无法计算相对恢复率。请查看四组原始得分。","empty"));
+    caption.append(make("span","本次首次达标次数不适用。","small")); return;
+  }
+  const width=Math.max(245,Math.round(plot.getBoundingClientRect().width)), height=245;
+  const lo=Math.floor(Math.min(0,...values)*2)/2, hi=Math.ceil(Math.max(1,...values)*2)/2;
+  const left=Math.max(42, String(Math.round(lo*100)).length*8+20,String(Math.round(hi*100)).length*8+20);
+  const right=width-17, top=16, bottom=190;
+  const x=n=>left+(right-left)*n/Math.max(1,data.budget);
+  const y=v=>bottom-(bottom-top)*(v-lo)/(hi-lo);
+  const ns="http://www.w3.org/2000/svg", svg=document.createElementNS(ns,"svg");
+  svg.setAttribute("viewBox","0 0 "+width+" "+height);
+  svg.setAttribute("role","group");
+  svg.setAttribute("aria-label","相对恢复率曲线，选择观测点可查看两组数值");
+  plot.append(svg);
+  function shape(tag,attrs,label){
+    const el=document.createElementNS(ns,tag);
+    for(const [k,v] of Object.entries(attrs)) el.setAttribute(k,v);
+    if(label!==undefined) el.textContent=label;
+    svg.append(el); return el;
+  }
+  const gridValues=[.8,lo,hi,0,.5,1,...Array.from({length:4},(_,i)=>lo+(hi-lo)*(i+1)/5)];
+  const labels=[];
+  for(const v of gridValues) {
+    if(labels.some(n=>Math.abs(y(v)-y(n))<19)) continue;
+    labels.push(v);
+    const target=v===.8;
+    shape("line",{x1:left,y1:y(v),x2:right,y2:y(v),stroke:target?"#b8762d":"#dce5ea","stroke-dasharray":target?"5 4":"none"});
+    shape("text",{x:left-7,y:y(v)+4,"text-anchor":"end",class:target?"threshold":""},Math.round(v*100)+"%");
+  }
+  const mark=shape("line",{y1:top,y2:bottom,stroke:"#708996","stroke-dasharray":"3 4"});
+  for(const index of [1,0]) {
+    const color=index?"#00786c":"#365ac9";
+    let d="", start=true;
+    for(const s of series[index]){
+      if(!Number.isFinite(s.rate)){start=true; continue;}
+      const cx=x(s.calls),cy=y(s.rate);
+      d+=(start?"M":"L")+cx+" "+cy+" "; start=false;
+    }
+    shape("path",{d,stroke:color,fill:"none","stroke-width":index?3:2,"stroke-dasharray":index?"none":"5 4"});
+    for(const s of series[index]) if(Number.isFinite(s.rate)){
+      shape("circle",{cx:x(s.calls),cy:y(s.rate),r:index?4.8:3,fill:color,stroke:"#fff","stroke-width":1});
+    }
+  }
+  function read(n){
+    mark.setAttribute("x1",x(n)); mark.setAttribute("x2",x(n));
+    caption.replaceChildren(make("span","调用 "+n+" 次","small"),...series.map((steps,j)=>{
+      const item=steps.find(s=>s.calls===n);
+      return make("strong",names[methods[j]]+" "+pct(item?.rate),methods[j]);
+    }));
+  }
+  let prev=-Infinity;
+  points.forEach((n,i)=>{
+    const a=x(n), first=i===0, last=i===points.length-1;
+    if(first||last||(a-prev>25 && right-a>25)) {
+      shape("text",{x:a,y:bottom+19,"text-anchor":"middle"},n); prev=a;
+    }
+    const begin=first?left-10:(x(points[i-1])+a)/2;
+    const end=last?right+10:(x(points[i+1])+a)/2;
+    const pick=shape("rect",{class:"pick",x:begin,width:end-begin,y:2,height:bottom+20,fill:"transparent",
+      tabindex:0,role:"button","aria-label":"查看调用 "+n+" 次的恢复率"});
+    pick.onclick=pick.onfocus=pick.onmouseenter=()=>read(n);
+    pick.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();read(n);}};
+  });
+  shape("text",{x:(left+right)/2,y:237,"text-anchor":"middle"},"累计目标调用次数");
+  read(points.at(-1));
+}
+function present(){
+  toggle("skills",current);
+  put("context","每次 "+skill().total+" 道留出题，曲线上的点对应封存版本。选择观测点查看两组得分。");
+  showCards(); showScores(); showHistory(); draw();
+}
+function switchSkill(i) {
+  current=i; order=Math.min(order,skill().runs.length-1);
+  const select=$("trial");
+  select.replaceChildren(...skill().runs.map((r,k)=>new Option("第 "+r.trial+" 次 · 种子 "+r.seed,k)));
+  select.value=String(order); select.disabled=skill().runs.length===1;
+  present();
+}
+data.skills.forEach((s,i)=>{
+  const b=make("button",s.title); b.onclick=()=>switchSkill(i); $("skills").append(b);
+});
+methods.forEach((key,i)=>{
+  const b=make("button",names[key]); b.onclick=()=>{method=i;showHistory();}; $("methods").append(b);
+});
+$("trial").onchange=e=>{order=Number(e.target.value);present();};
+showTotals();
+switchSkill(0);
+window.addEventListener("resize",draw);
+</script>
+</body>
+</html>

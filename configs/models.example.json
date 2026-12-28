@@ -1,0 +1,18 @@
+{
+  "models": {
+    "main": {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "model": "",
+      "key_env": "",
+      "temperature": 0.0,
+      "max_tokens": 512,
+      "timeout": 90
+    }
+  },
+  "agents": {
+    "original": "main",
+    "plain": "main",
+    "basic": "main",
+    "review": "main"
+  }
+}
