@@ -11,22 +11,30 @@ for flag in ("LANGCHAIN_TRACING","LANGCHAIN_TRACING_V2","LANGSMITH_TRACING","LAN
 
 from langsmith import tracing_context
 
-from .model_config import ROLES, comparable, profiles, read_config
+from .model_config import ROLES, comparable, key_slot, profiles, read_config
 from .model_outputs import Recorder, begin, report
 from .model_study import Plan, Study
 from .quiz_model import Classroom, ModelError
 
 
-def get_secrets(group):
+def get_secrets(config):
+    """只为已绑定且缺少凭据的配置询问一次，临时密钥不写入配置。"""
     secrets = {}
-    for profile in group.values():
-        env = profile["key_env"]
-        if env and not os.environ.get(env) and env not in secrets:
-            if not sys.stdin.isatty():
-                raise ModelError(f"请先在本机配置环境变量 {env}。")
-            secrets[env] = getpass(f"未检测到 {env}。可在这里临时输入密钥（不会回显或保存），回车取消：")
-            if not secrets[env]:
-                raise ModelError("未输入密钥，已取消。")
+    for name in dict.fromkeys(config["agents"].values()):
+        slot = key_slot(name, config["models"][name])
+        if not slot or slot in secrets:
+            continue
+        temporary = slot.startswith("@")
+        if not temporary and os.environ.get(slot):
+            continue
+        if not sys.stdin.isatty():
+            if temporary:
+                raise ModelError(f"请在桌面版“模型配置”中为 {name} 保存 API 密钥，或在交互式终端临时输入。")
+            raise ModelError(f"请先在本机配置环境变量 {slot}。")
+        hint = f"配置 {name}" if temporary else f"未检测到环境变量 {slot}"
+        secrets[slot] = getpass(f"{hint}，请临时输入 API 密钥（不回显、不保存，回车取消） ").strip()
+        if not secrets[slot]:
+            raise ModelError("未输入密钥，已取消。")
     return secrets
 
 
@@ -56,8 +64,10 @@ def main():
     group = profiles(cfg)
     selected = {}
     for role,p in group.items():
-        selected.setdefault(cfg["agents"][role], role)
-        print(f"{ROLES[role]}  →  {p['model']}  ·  {urlsplit(p['base_url']).netloc}")
+        name = cfg["agents"][role]
+        selected.setdefault(name, role)
+        saved = "  ·  API 密钥已保存在 Windows" if p.get("key_id") else ""
+        print(f"{ROLES[role]}  →  {name}  ·  {p['model']}  ·  {urlsplit(p['base_url']).netloc}{saved}")
     if args.mode == "menu":
         print(f"\n1  试跑一项练习（最多 {Plan(True,args.seed,args.budget,args.step).upper} 次请求）\n2  完整实验\n3  继续未完成的试跑\n4  继续未完成的完整实验")
         choice = input("请选择序号，直接回车退出：").strip()
@@ -66,7 +76,7 @@ def main():
         args.mode = "pilot" if choice in ("1","3") else "full"
         args.resume = choice in ("3","4")
     if not comparable(cfg):
-        print("\n四个角色没有共用相同参数。报告会标明配置不同。")
+        print("\n四个角色的模型配置不同。报告会标明配置差异。")
     if args.mode == "check":
         print(f"仅发送一道固定数字选择题，每个已绑定的配置调用一次，共 {len(selected)} 次。")
     else:
@@ -78,7 +88,7 @@ def main():
     if input("确认调用请键入 YES，直接回车取消：").strip().upper() != "YES":
         print("已取消，未调用模型。")
         return 0
-    client = Classroom(cfg, get_secrets(group))
+    client = Classroom(cfg, get_secrets(cfg))
     try:
         with tracing_context(enabled=False):
             if args.mode == "check":

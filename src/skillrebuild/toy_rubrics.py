@@ -1,8 +1,7 @@
-"""海洋课堂固定选择题。说明卡用于答题，功能项和错误标签仅用于记录。"""
+"""海洋课堂的两种选择题和一道数值填空练习。"""
 
+from .classroom_bank import SKILLS
 from .paths import DATASETS
-from .sea_tasks import SKILLS
-
 
 Question = int | str | tuple[str, tuple[int, ...]]
 _TEACHER_FILES = {
@@ -11,6 +10,7 @@ _TEACHER_FILES = {
     "buoy": "teacher/buoy/SKILL.md",
 }
 _BANDS = ("低位", "中位", "高位")
+_INTEGERS = tuple(map(str, range(1, 100)))
 # 地点和作业为公开候选词，不按原卡的旗语编码排列。所有旗语题共用同一份清单。
 _PLACES = ("北港", "灯塔", "东湾", "南礁", "沙洲", "西堤")
 _WORK = ("采样", "测温", "计数", "记录", "拍照", "巡查")
@@ -25,24 +25,21 @@ def _index(skill: str, q: Question) -> int:
     """仅接受题库原有输入。开发题不需要访问留出题。"""
     if skill not in SKILLS:
         raise ValueError("未知练习")
-    for split in ("dev", "test"):
-        items = SKILLS[skill][split]
+    for split in ("dev", "pilot", "test"):
+        items = SKILLS[skill].get(split, ())
         if q in items:
             return items.index(q)
     raise ValueError("题目不在固定练习中")
 
 
 def choices(skill: str, q: Question) -> tuple[str, ...]:
-    """返回稳定、不依赖标准答案排列的选项。"""
+    """给解码器提供合法答案域。浮标数值本身即响应值，不展示备选答案。"""
     _index(skill, q)
     if skill == "tide":
         return _BANDS
     if skill == "flag":
         return _FLAG_OPTIONS
-    # 四个备选数值对所有通道相同，不使用通道编码决定答案。
-    readings = sorted(q[1])
-    values = {readings[0], readings[-1], readings[2], readings[-1] - readings[0]}
-    return tuple(str(value) for value in sorted(values))
+    return _INTEGERS
 
 
 def question_text(skill: str, q: Question) -> str:
@@ -64,7 +61,7 @@ def question_text(skill: str, q: Question) -> str:
     values = "、".join(map(str, readings))
     return (
         f"浮标 {channel} 通道依次读出 {values}。该通道应上报哪个统计值？",
-        f"通道 {channel} 的五次测量结果为 {values}，请选择应填入报表的数值。",
+        f"通道 {channel} 的五次测量结果为 {values}，请写出应填入报表的数值。",
         f"一组浮标读数为 {values}，来自 {channel} 通道。汇总时应记录哪个数值？",
     )[i % 3]
 
@@ -98,7 +95,7 @@ def feature(skill: str, q: Question) -> str:
 
 
 def failure(skill: str, q: Question, observed: str | None, expected: str) -> str:
-    """对解码后的选项文本做归类，不要求传入任何原始模型文本。"""
+    """只归类解码后的答卷，不接收原始模型文本。"""
     if observed not in choices(skill, q):
         return "输出格式错误"
     if observed == expected:

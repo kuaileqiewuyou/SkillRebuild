@@ -5,28 +5,14 @@ import tkinter as tk
 from copy import deepcopy
 from tkinter import messagebox, simpledialog, ttk
 
-from .model_config import CONFIG_PATH, read_config, save_config, validate_config
+from .model_config import CONFIG_PATH, default_profile, read_config, save_editor
 
 
 ROLES = {"original": "原始技能", "plain": "无技能", "basic": "逐轮更新", "review": "历史复查"}
-FIELDS = ("base_url", "model", "key_env", "temperature", "max_tokens", "timeout")
-DEFAULT = dict(zip(FIELDS, ("http://127.0.0.1:11434/v1", "", "", 0, 512, 90)))
+FIELDS = ("base_url", "model")
+DEFAULT = default_profile()
 BG, INK, MUTED, BLUE = "#f3f6fa", "#182c40", "#475f75", "#165aba"
 FONT = ("Microsoft YaHei UI", -14)
-
-
-def typed_profile(name, draft):
-    values = {key: str(draft.get(key, DEFAULT[key])).strip() for key in FIELDS}
-    env = values["key_env"]
-    if env and not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,79}", env):
-        raise ValueError(f"配置 {name} 的密钥栏只允许填写不超过 80 位的环境变量名，例如 LAB_API_KEY。请勿填写密钥本身。")
-    try:
-        values["temperature"] = float(values["temperature"])
-        values["max_tokens"] = int(values["max_tokens"])
-        values["timeout"] = float(values["timeout"])
-    except ValueError:
-        raise ValueError(f"请检查配置 {name} 的推理参数。输出上限应为整数，温度与超时时间应为数值。") from None
-    return {**draft, **values}
 
 
 def label(parent, text, color=INK, size=14, weight="normal"):
@@ -43,8 +29,12 @@ def button(parent, text, command, primary=False):
 class ModelSetup:
     def __init__(self, root, config):
         self.root = root
+        self.source = deepcopy(config)
         self.config = deepcopy(config)
         self.models = self.config["models"]
+        # 暂存未保存的输入，不将明文塞进配置，也不读取已保存的密钥。
+        self.edits = {}
+        self.secret = tk.StringVar(root)
         self.active = next(iter(self.models))
         self.dirty = False
         self.loading = False
@@ -52,7 +42,7 @@ class ModelSetup:
         self.fields = {key: tk.StringVar(root) for key in FIELDS}
         self.roles = {role: tk.StringVar(root, value=config["agents"][role]) for role in ROLES}
         root.title("SkillRebuild  ·  模型配置")
-        root.geometry(f"660x{min(826, max(420, root.winfo_screenheight() - 120))}")
+        root.geometry(f"660x{min(760, max(420, root.winfo_screenheight() - 120))}")
         root.minsize(548, 370)
         root.configure(bg=BG)
         root.option_add("*Font", FONT)
@@ -92,21 +82,21 @@ class ModelSetup:
         self.picker = self.combo(bar, self.selected)
         self.picker.pack(side="left", fill="x", expand=True)
         self.picker.bind("<<ComboboxSelected>>", lambda _: self.switch(self.selected.get()))
-        for key, title in (("base_url", "接口根地址  Base URL"), ("model", "模型名称  Model ID"),
-                           ("key_env", "密钥环境变量名  ·  本地服务无需密钥时可留空")):
+        for key, title in (("base_url", "接口根地址  Base URL"), ("model", "模型名称  Model ID")):
             label(form, title).pack(fill="x", pady=(8, 3))
             ttk.Entry(form, textvariable=self.fields[key], font=FONT).pack(fill="x")
             if key == "base_url":
                 label(form, "通常以 /v1 结尾，无需填写 /chat/completions。", MUTED, 13).pack(fill="x", pady=(3, 0))
-        label(form, "例如 LAB_API_KEY。请勿将实际密钥粘贴到配置中。", MUTED, 13).pack(fill="x", pady=(3, 0))
-        params = tk.Frame(form, bg="white")
-        params.pack(fill="x", pady=(12, 0))
-        for i, (key, title) in enumerate(zip(FIELDS[3:], ("温度", "输出上限（Token）", "超时（秒）"))):
-            params.columnconfigure(i, weight=1, uniform="params")
-            pad = (0 if not i else 6, 0 if i == 2 else 6)
-            label(params, title, size=13).grid(row=0, column=i, sticky="ew", padx=pad, pady=(0, 4))
-            ttk.Entry(params, font=FONT, width=8, textvariable=self.fields[key]).grid(
-                row=1, column=i, sticky="ew", padx=pad)
+        label(form, "API 密钥").pack(fill="x", pady=(8, 3))
+        key_row = tk.Frame(form, bg="white")
+        key_row.pack(fill="x")
+        self.clear_button = button(key_row, "清除密钥", self.clear_secret)
+        self.clear_button.pack(side="right", padx=(8, 0))
+        self.key_entry = ttk.Entry(key_row, textvariable=self.secret, show="●", exportselection=False, font=FONT)
+        self.key_entry.pack(side="left", fill="x", expand=True)
+        self.key_hint = label(form, "", MUTED, 13)
+        self.key_hint.pack(fill="x", pady=(3, 0))
+        self.secret.trace_add("write", self.edit_secret)
 
         roles = tk.Frame(body, bg="white", padx=18, pady=15)
         roles.pack(fill="x", pady=(12, 0))
@@ -138,7 +128,47 @@ class ModelSetup:
         if not self.loading:
             self.dirty = True
             self.status.configure(text="有未保存的更改。", fg="#97550e")
+            self.update_secret_hint()
         self.update_hint()
+
+    def edit_secret(self, *_):
+        if self.loading:
+            return
+        value = self.secret.get().strip()
+        if value:
+            self.edits[self.active] = value
+        elif self.edits.get(self.active) is not None:
+            self.edits.pop(self.active)
+        self.changed()
+
+    def clear_secret(self):
+        if self.active in self.edits and self.edits[self.active] is None:
+            self.edits.pop(self.active)
+        else:
+            self.edits[self.active] = None
+        self.secret.set("")
+
+    def update_secret_hint(self):
+        profile = self.models[self.active]
+        clearing = self.active in self.edits and self.edits[self.active] is None
+        if clearing:
+            hint = "保存后将清除密钥及旧环境变量绑定。"
+        elif self.edits.get(self.active):
+            hint = "保存后将使用新密钥，密钥存入 Windows 凭据管理器。"
+        elif profile.get("key_id"):
+            saved_url = self.source["models"][self.active]["base_url"]
+            if self.fields["base_url"].get().strip().rstrip("/") != saved_url.rstrip("/"):
+                hint = "接口已更改，请重新粘贴密钥或清除旧密钥。"
+            else:
+                hint = "密钥已保存。留空沿用，粘贴新密钥即可替换。"
+        elif profile.get("key_env"):
+            hint = "留空沿用原密钥环境变量，粘贴新密钥即可替换。"
+        else:
+            hint = "直接粘贴密钥。免密服务可留空，远程服务也可在运行时临时输入。"
+        self.key_hint.configure(text=hint)
+        can_clear = self.active in self.edits or profile.get("key_id") or profile.get("key_env")
+        self.clear_button.configure(text="撤销清除" if clearing else "清除密钥",
+                                    state="normal" if can_clear else "disabled")
 
     def update_hint(self):
         if len({v.get() for v in self.roles.values()}) == 1:
@@ -147,7 +177,7 @@ class ModelSetup:
             self.hint.configure(text="正在混用配置。正式同条件对照建议四个角色共用一个配置。", fg="#97550e")
 
     def capture(self):
-        self.models[self.active].update({k: v.get() for k, v in self.fields.items()})
+        self.models[self.active].update({k: v.get().strip() for k, v in self.fields.items()})
 
     def load(self, name):
         self.active = name
@@ -155,7 +185,9 @@ class ModelSetup:
         self.loading = True
         for k, v in self.fields.items():
             v.set(self.models[name].get(k, DEFAULT[k]))
+        self.secret.set(self.edits.get(name) or "")
         self.loading = False
+        self.update_secret_hint()
         for box in (self.picker, *self.bindings.values()):
             box.configure(values=list(self.models))
         self.remove_button.configure(state="disabled" if len(self.models) == 1 else "normal")
@@ -185,6 +217,8 @@ class ModelSetup:
                                     parent=self.root, default="no"):
             return
         del self.models[self.active]
+        self.edits.pop(self.active, None)
+        self.loading = True
         for v in self.roles.values():
             if v.get() == self.active:
                 v.set(fallback)
@@ -199,20 +233,29 @@ class ModelSetup:
         self.capture()
         try:
             cfg = deepcopy(self.config)
-            for name, profile in self.models.items():
-                try:
-                    cfg["models"][name] = typed_profile(name, profile)
-                except ValueError:
-                    self.load(name)
-                    raise
+            for name, edit in self.edits.items():
+                if edit is None:
+                    cfg["models"][name]["key_env"] = ""
             cfg["agents"] = {role: v.get() for role, v in self.roles.items()}
-            validate_config(cfg)
-            save_config(cfg)
+            warnings = []
+            saved = save_editor(cfg, self.edits.copy(), self.source, on_cleanup_error=warnings.append)
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            messagebox.showerror("未保存配置", str(exc), parent=self.root)
+            message = str(exc)
+            for value in self.edits.values():
+                if value:
+                    message = message.replace(value, "•••")
+            messagebox.showerror("未保存配置", message, parent=self.root)
             return False
+        self.edits.clear()
+        self.source = deepcopy(saved)
+        self.config = saved
+        self.models = saved["models"]
+        self.load(self.active)
         self.dirty = False
         self.status.configure(text="已保存。下次运行时生效。", fg="#127161")
+        if warnings:
+            messagebox.showwarning("配置已保存，旧凭据未清除", "\n".join(warnings), parent=self.root)
+            return True
         messagebox.showinfo("配置已保存", f"已保存至 {CONFIG_PATH}\n\n"
                             "接下来可双击“检查模型连接.cmd”验证配置，确认后再打开“运行模型实验.cmd”。"
                             "\n\n连接检查与实验会调用模型，使用收费服务时可能产生费用。", parent=self.root)
@@ -223,6 +266,9 @@ class ModelSetup:
             answer = messagebox.askyesnocancel("尚未保存", "关闭前要保存本次更改吗？", parent=self.root)
             if answer is None or (answer and not self.save()):
                 return
+        self.loading = True
+        self.secret.set("")
+        self.edits.clear()
         self.root.destroy()
 
 

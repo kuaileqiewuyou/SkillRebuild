@@ -5,9 +5,9 @@ import json
 from .paths import DATASETS
 
 
-def _load_bank():
+def load_bank(path):
     """还原可哈希的题目，供题目去重和开发集、留出集隔离检查使用。"""
-    data = json.loads((DATASETS / "sea_tasks.json").read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8"))
     for skill, task in data["skills"].items():
         for partition in ("dev", "test"):
             questions = task[partition]
@@ -17,7 +17,7 @@ def _load_bank():
     return data["skills"], data["sites"], data["actions"]
 
 
-SKILLS, _SITES, _ACTIONS = _load_bank()
+SKILLS, _SITES, _ACTIONS = load_bank(DATASETS / "sea_tasks.json")
 
 
 def describe(skill: str, question) -> str:

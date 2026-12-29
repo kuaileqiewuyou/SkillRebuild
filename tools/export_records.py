@@ -63,25 +63,41 @@ def settings(folder, batch):
     data = json.loads(tag.group(1))
     plan, agents = params["plan"], params["agents"]
     pilot = plan["pilot"]
-    require(type(pilot) is bool and data["mode"] == ("试跑" if pilot else "完整实验"),
+    only = plan.get("only_skill")
+    require(only is None or (not pilot and isinstance(only, str) and only in SKILLS),
+            "实验技能范围异常。")
+    expected_mode = "试跑" if pilot else ("单项实验" if only else "完整实验")
+    require(type(pilot) is bool and data["mode"] == expected_mode,
             "拒收协议自测、模式不明或与参数不符的批次。")
     require(set(agents) == set(ROLES), "配置缺少四个角色。")
+    # 只有明确记录过服务默认值的批次才可省略参数，旧批次仍须保留实际设置。
+    service_default = "generation_parameters" in params or "generation_parameters" in data
+    if service_default:
+        require(params.get("generation_parameters") == data.get("generation_parameters") == "service_default",
+                "报告与批次的生成参数标记不符或模式未知。")
     for p in agents.values():
-        require(isinstance(p["model"], str) and safe(p["model"]).strip()
-                and type(p["temperature"]) in (float, int) and math.isfinite(p["temperature"])
-                and type(p["max_tokens"]) is int and p["max_tokens"] > 0, "模型参数不完整。")
+        require(isinstance(p, dict) and isinstance(p.get("model"), str) and safe(p["model"]).strip(),
+                "模型名称不完整。")
+        if service_default:
+            require("temperature" not in p and "max_tokens" not in p, "服务默认标记与角色的显式参数冲突。")
+        else:
+            require(type(p.get("temperature")) in (float, int) and math.isfinite(p["temperature"])
+                    and type(p.get("max_tokens")) is int and p["max_tokens"] > 0, "模型参数不完整。")
     require(data["models"] == {role: agents[role]["model"] for role in ROLES}, "模型名称与报告不符。")
     require(all(type(plan[k]) is int for k in ("seed", "interval", "budget"))
             and 1 <= plan["interval"] <= 12 and 1 <= plan["budget"] <= 12, "实验参数异常。")
     budget = 2 if pilot else plan["budget"]
     points = [*range(0, budget, plan["interval"]), budget]
     seeds = [plan["seed"] + i for i in range(1 if pilot else 3)]
-    skills = ["tide"] if pilot else list(SKILLS)
+    skills = ["tide"] if pilot else ([only] if only else list(SKILLS))
+    require([item["id"] for item in data["skills"]] == skills, "报告与实验参数中的技能范围不同。")
     total = 6 if pilot else 24
     require(data["trials"] == len(seeds) and data["checkpoints"] == points and data["budget"] == budget,
             "报告题序、预算或观测点与参数不符。")
 
     def describe(field):
+        if service_default and field in {"temperature", "max_tokens"}:
+            return "服务默认"
         values = [str(agents[r][field]) for r in ROLES]
         if len(set(values)) == 1:
             return values[0]

@@ -138,7 +138,7 @@ footer{padding:18px 0 28px}
   <details class="panel roles">
     <summary>四个角色如何参与同一组练习？</summary>
     <p class="note">目标 Agent 按项目自建的课堂说明答题。无技能对照使用基础模型直接答题。两组影子 Agent 分别从空白学习卡开始，依据开发题、目标的最终答案与自己的作答，独立编写和更新 SKILL.md。模型生成的内容仅作为课堂答题说明使用。</p>
-    <p class="note">基线组按当前题比较候选版本。RSI 组还复查此前通过的功能项，若候选导致旧项退化且总分没有提高，则回退。两个组按相同题序使用相同的目标调用预算，各次题序之间独立运行。所有开发结束后，四组用同一批留出题统一评分。比较两种方法时，还应核对模型配置与实际用量。</p>
+    <p class="note">两组都用自己的历史例题和笔记，均要求候选通过当前题。复查组还检查此前通过的功能项，若候选造成退化且总分没有提高，则回退，并在下一轮收到本组课堂错题的序号和错误类型。两组使用相同的题序和目标调用预算，分别请求教师。所有开发结束后才统一评分。</p>
   </details>
   <nav id="skills" class="tabs" aria-label="选择练习"></nav>
   <div class="row context">
@@ -147,7 +147,7 @@ footer{padding:18px 0 28px}
   </div>
   <div class="snapshot">
     <figure class="panel">
-      <div class="row"><h2>相对能力恢复率</h2><div class="legend"><span class="basic">影子 Agent · 基线</span><span class="review">影子 Agent · RSI</span></div></div>
+      <div class="row"><h2>按答对数计算的相对恢复率</h2><div class="legend"><span class="basic">基线组</span><span class="review">复查组</span></div></div>
       <div id="chart"></div>
       <figcaption id="readout" class="row readout" aria-live="polite"></figcaption>
     </figure>
@@ -161,6 +161,16 @@ footer{padding:18px 0 28px}
     <div class="row"><h2 id="tableTitle"></h2><a class="small" href="逐题结果.csv" download>逐题结果 ↓</a></div>
     <div class="scroll"><table id="scores" aria-label="各次留出题答对数、均值、范围和首次达标次数"></table></div>
     <p class="note" id="scope"></p>
+  </section>
+  <section class="panel section">
+    <div class="row"><h2>同题序配对比较</h2><div class="links">
+      <a href="配对比较.csv" download>各观测点配对表 ↓</a>
+      <a href="留出分项.csv" download>留出分项 ↓</a>
+    </div></div>
+    <p class="note" id="paired-summary"></p>
+    <div class="scroll"><table id="pairs" aria-label="最终版本配对差值及历史复查触发情况"></table></div>
+    <p class="note" id="pair-note"></p>
+    <p class="note" id="bounds"></p>
   </section>
   <details class="panel section" id="history">
     <summary id="logTitle">逐轮查看 Skill 版本与失败项</summary>
@@ -179,6 +189,7 @@ footer{padding:18px 0 28px}
   </section>
   <details class="panel section">
     <summary>如何读懂恢复率和达标次数</summary>
+    <p class="note">本项目只判最终答案，与 Daydreaming 的 NSR 更接近。论文的 86.8% 对应中间行为检查的 NU，两者不可直接比较。80% 是本实验设定的观察阈值。</p>
     <p class="note">相对能力恢复率 =（更新组答对数 − 无技能组答对数）÷（原始技能组答对数 − 无技能组答对数）。各组在同一批留出题上评分。更新组低于无技能组时可为负，超过原始技能组时可高于 100%。原始技能组得分不高于无技能组时，恢复率和首次达标次数均不适用。</p>
     <p class="note">首次达标次数按已留存的观测点计算，取相对恢复率首次达到或超过 80% 时的累计目标调用次数。两点间的线段只表示趋势。预算内没有观测到达标时记为“未达”。达标后成绩仍可能下降。</p>
   </details>
@@ -236,14 +247,18 @@ function showTotals() {
   const missing = sum("missing");
   const warn = msg => $("warnings").append(make("p",msg));
   if(data.mode==="协议自测") warn("当前为协议自测。模拟响应只用于验证程序，不能作为真实模型的实验结果。");
+  else if(data.mode==="单项实验") warn("本批次只测试一项技能，结果只适用于所选技能。");
   else if(data.mode!=="完整实验") warn("当前为小规模试跑。结果只供检查流程，不能替代完整实验。");
   if(data.local_endpoints===false) warn("此批使用了非本机推理接口，请与全本地实验分开记录。");
   if(!data.comparable) warn("四组模型配置不一致，分数差异可能来自模型或参数。此批不适合作为同条件对照。");
   if(data.write_errors) warn("有 "+num(data.write_errors)+" 次撰写未得到有效候选。可在逐轮记录中查看原因及该轮保留的版本。");
-  if(data.invalid_dev || data.invalid_test) warn("检测到格式异常。开发阶段有 "+data.invalid_dev+" 个无效选项，留出评分有 "+data.invalid_test+" 个无效选项（按错题计）。请结合逐题结果核查，尤其注意两组参照得分。");
+  if(data.invalid_dev || data.invalid_test) warn("检测到格式异常。开发阶段有 "+data.invalid_dev+" 个无效答案，留出评分有 "+data.invalid_test+" 个无效答案（按错题计）。请结合逐题结果核查，尤其注意两组参照得分。");
+  if(data.missing_model) warn(num(data.missing_model)+" 次请求未返回可核对的模型名，无法完全核实四组模型身份。");
   if(missing) warn(num(missing)+" 次请求缺少完整用量。下表仅汇总已返回的 Token，缺失部分不计作零。");
-  put("mode","海洋练习 · "+data.mode);
-  put("setup",data.skills.length+" 项技能，每项 "+data.trials+" 次题序。每种更新方法在每次运行中最多调用目标 "+data.budget+" 次。");
+  put("mode","海洋练习 · "+data.protocol+" · "+data.mode);
+  const defaults = data.generation_parameters==="service_default" && data.mode!=="协议自测"
+    ? "温度和输出上限由各模型服务决定。" : "";
+  put("setup",data.skills.length+" 项技能，每项 "+data.trials+" 次题序。每种更新方法在每次运行中最多调用目标 "+data.budget+" 次。"+defaults);
   const body = table("usage",["角色","模型","阶段","调用次数","输入 Token","输出 Token","合计 Token","缺失用量"]);
   const units = (row,key) => row.missing>0 && row.missing===row.calls && !row[key] ? "—" : num(row[key]);
   for (const u of data.usage) {
@@ -260,7 +275,7 @@ function showTotals() {
 function showScores(){
   const {title,total,runs} = skill();
   put("tableTitle",title+" · 各组最终得分");
-  const body = table("scores",["组别", ...runs.map(r=>"第 "+r.trial+" 次"),"均值","范围","首次达 80%（按题序）"]);
+  const body = table("scores",["组别", ...runs.map(r=>"第 "+r.trial+" 次"),"均值","范围","首次观测 ≥ 80%（按题序）"]);
   for(const key of roles){
     const main=methods.includes(key);
     const hits = runs.map(r=>main?r[key].hits:r[key]);
@@ -276,7 +291,29 @@ function showScores(){
     }
   }
   const close=runs.some(r=>r.original>r.plain && r.original-r.plain<=2);
-  put("scope","每次共 "+total+" 道留出题。上行是答对题数，下行是相对能力恢复率。均值和范围只统计各自有效的数值。高亮列对应上方曲线。"+(close?" 有题序的两组参照得分仅相差 1 至 2 题，恢复率对单题变化敏感，优先核对原始得分。":""));
+  put("scope","每次共 "+total+" 道留出题。上行是答对题数，下行是相对恢复率。恢复率可计算的题序有 "+
+    runs.filter(r=>r.original>r.plain).length+"/"+runs.length+" 次，均值和范围只统计有效值。高亮列对应上方曲线。"+
+    (close?" 有题序的两组参照得分仅相差 1 至 2 题，恢复率对单题变化敏感，优先核对原始得分。":""));
+}
+function showPairs(){
+  const diag=data.diagnostics[skill().id];
+  const final=diag.pairs.filter(p=>p.point===data.budget);
+  const scores=final.map(p=>p.delta);
+  const n=scores.length;
+  const wins=scores.filter(v=>v>0).length, draws=scores.filter(v=>v===0).length;
+  put("paired-summary","按最终答对数，复查组相对基线组 "+wins+" 胜、"+draws+" 平、"+(n-wins-draws)+
+    " 负。平均差 "+mean(scores).toFixed(2)+" 题，范围 "+spread(scores)+" 题。各次使用同一套 "+skill().total+" 道题。");
+  const body=table("pairs",["题序","题数差","仅基线对","仅复查对","目标答复不一致","可触发轮数","实际回退","收到订正"]);
+  final.forEach((p,i)=>{
+    const row=appendRow(body,[p.trial,p.delta,p.basic_only,p.review_only,p.disagreements,p.eligible,
+      p.rollbacks,skill().runs[i].review.rounds.filter(s=>s.correction).length]);
+    if(i===order) row.className="here";
+  });
+  const notes=final[order].notes;
+  put("pair-note","题数差为复查减基线。回退和下一轮订正属于同一项干预，不能分开归因。"+
+    (notes ? "第 "+final[order].trial+" 次需注意，"+notes+"。" : ""));
+  put("bounds","简单策略在这份题上最多能答对的题数（按标准答案事后计算）　"+
+    Object.entries(diag.bounds).map(([s,n])=>s+" "+n+"/"+skill().total).join("　·　"));
 }
 function showCards(){
   const r = run(), total = skill().total;
@@ -286,7 +323,7 @@ function showCards(){
     const item = r[m], block=make("div",null,"group");
     const top=make("div",null,"row"), bottom=make("div",null,"row");
     top.append(make("h3",names[m],m),make("span","答对 "+item.hits+" / "+total+" 题","small"));
-    bottom.append(make("strong",pct(item.rate),"rate "+m),make("span","首次达 80%　"+cost(item),"first"));
+    bottom.append(make("strong",pct(item.rate),"rate "+m),make("span","首次观测 ≥ 80%　"+cost(item),"first"));
     block.append(top,bottom); $("cards").append(block);
   }
   $("references").replaceChildren(...roles.slice(0,2).map(m=>{
@@ -305,6 +342,12 @@ function addVersion(body, s) {
   details.append(make("summary", title));
   // Learning cards and notes are untrusted display text, including any Markdown or HTML.
   panel.append(make("p", "差异说明　"+(s.analysis || "本轮未提供差异说明。")));
+  if(!s.retest_valid) panel.append(make("p","保留版出现无效答案，本轮不计入配对复核。","warning"));
+  if(s.retest_losses.length) panel.append(make("p","保留版自身复测未通过 "+s.retest_losses.join("、")+"。这部分不计入候选退化。"));
+  panel.append(make("p","决定后版本 v"+s.version+"　复查 "+s.checked_items+" 个旧通过项。"+
+    "候选退化项 "+(s.candidate_losses.join("、")||"无")+"，修复项 "+(s.candidate_repairs.join("、")||"无")+"。"));
+  if(s.correction) panel.append(make("p","本轮订正　"+s.correction+"。"+
+    (s.correction_checked ? "候选重新答对 "+s.correction_passed+"/"+s.correction_checked+" 题。" : "本轮无有效新候选可供复核。")));
   if (s.writing_error) panel.append(make("p","撰写异常　"+s.writing_error,"warning"));
   for (const [heading, text] of [
     ["本轮候选", s.candidate || "本轮未生成有效候选。"],
@@ -321,8 +364,8 @@ function showHistory(){
   toggle("methods",method);
   const r = run(), m=methods[method], item=r[m];
   put("logTitle",skill().title+" · 第 "+r.trial+" 次的 Skill 版本与逐轮决定");
-  put("losses","此前通过的功能项累计检查 "+item.checks+" 项次，决定后发生 "+item.lost+
-    " 次退化，退化率为 "+pct(item.checks ? item.lost/item.checks : null)+"。同一项可分轮重复计入。"+
+  put("losses","复核有效候选 "+item.checked+" 轮，采纳 "+item.accepted+" 次，回退 "+item.rollbacks+" 次。此前通过的功能项累计检查 "+item.checks+" 项次，候选退化 "+item.candidate_losses+" 项次，决定后发生 "+item.lost+
+    " 次退化，退化率为 "+pct(item.checks ? item.lost/item.checks : null)+"。仅统计上一轮通过、本轮保留版在同卷复测也通过且候选有效重答的旧功能项。同一项可分轮重复计入。"+
     (m==="basic" ? "基线组的历史功能项仅用于统计。" : "RSI 组在版本选择时复查历史功能项。"));
   const body=table("log",["调用","开发题与目标回答","决定","说明","通过 / 总计","失败情况","退化数"]);
   for (const s of item.rounds){
@@ -408,7 +451,7 @@ function draw(){
 function present(){
   toggle("skills",current);
   put("context","每次 "+skill().total+" 道留出题，曲线上的点对应封存版本。选择观测点查看两组得分。");
-  showCards(); showScores(); showHistory(); draw();
+  showCards(); showScores(); showPairs(); showHistory(); draw();
 }
 function switchSkill(i) {
   current=i; order=Math.min(order,skill().runs.length-1);

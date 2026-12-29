@@ -18,7 +18,8 @@ from skillrebuild.agents.notes import Draft
 from skillrebuild.model_outputs import Recorder, report
 from skillrebuild.model_study import Plan, Study, decide
 from skillrebuild.quiz_model import Classroom, ModelError, Reply, parse_answers, token_counts
-from skillrebuild.sea_tasks import SKILLS, baseline, target
+from skillrebuild.classroom_bank import SKILLS
+from skillrebuild.sea_tasks import baseline, target
 from skillrebuild.toy_rubrics import question_text, choices, manual, feature
 
 
@@ -43,7 +44,8 @@ class OfflineSheet:
         ids = []
         skill = next(k for k,v in SKILLS.items() if text.startswith(v["title"]))
         bank = SKILLS[skill]
-        questions = sorted((q for q in bank["dev"]+bank["test"] if question_text(skill,q) in text),
+        all_questions = bank["dev"] + bank["test"] + bank.get("pilot", ())
+        questions = sorted((q for q in all_questions if question_text(skill,q) in text),
                            key=lambda q: text.index(question_text(skill,q)))
         assert len(questions) == len(sizes)
         assert (manual(skill) in text) == (role == "original")
@@ -60,7 +62,7 @@ class ModelTests(unittest.TestCase):
     def test_validation(self):
         config = dummy()
         self.assertTrue(cfg.comparable(config))
-        config["models"]["two"] = {**config["models"]["main"],"temperature":0.5}
+        config["models"]["two"] = {**config["models"]["main"],"model":"second-model"}
         config["agents"]["basic"] = "two"
         self.assertFalse(cfg.comparable(config))
         for change in (dict(key_env="sk-not-a-name"),dict(base_url="http://example.org/v1"),
@@ -74,15 +76,36 @@ class ModelTests(unittest.TestCase):
             cfg.save_config(config)
             self.assertEqual(cfg.read_config(),config)
 
+    def test_legacy_settings_do_not_override_service_defaults(self):
+        expected = dummy()
+        expected["models"]["two"] = expected["models"]["main"].copy()
+        expected["agents"]["review"] = "two"
+        legacy = deepcopy(expected)
+        legacy["models"]["main"].update(temperature=0.0, max_tokens=512, timeout=90)
+        legacy["models"]["two"].update(temperature=0.8, max_tokens=3000, timeout=45)
+        self.assertTrue(cfg.comparable(legacy))
+        self.assertEqual(cfg.profiles(legacy), cfg.profiles(expected))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(cfg, "CONFIG_PATH", Path(tmp)/"old.json"):
+            old = json.dumps(legacy)
+            cfg.CONFIG_PATH.write_text(old, encoding="utf-8")
+            self.assertEqual(cfg.read_config(), expected)
+            self.assertEqual(cfg.CONFIG_PATH.read_text(encoding="utf-8"), old)
+            cfg.save_config(legacy)
+            self.assertEqual(json.loads(cfg.CONFIG_PATH.read_text(encoding="utf-8")), expected)
+        self.assertEqual(set(cfg.default_profile()), {"base_url", "model", "key_env"})
+
     def test_interface(self):
         config = dummy()
-        config["models"]["main"].update(key_env="TEST_KEY",base_url="https://example.invalid/v1")
+        config["models"]["main"].update(key_env="TEST_KEY", base_url="https://example.invalid/v1",
+                                         temperature=0.7, max_tokens=512, timeout=45)
         calls = []
         def callback(req):
             calls.append(1)
             self.assertEqual(req.url.path, "/v1/chat/completions")
             self.assertEqual(req.headers["Authorization"], "Bearer test-value")
             data = json.loads(req.content)
+            self.assertEqual(set(data), {"model", "messages", "stream"})
+            self.assertEqual(req.extensions["timeout"]["read"], cfg.CLIENT_TIMEOUT_SECONDS)
             self.assertEqual(data["model"], "offline-self-test")
             self.assertEqual(len(data["messages"]), 2)
             if len(calls)>1:
@@ -147,7 +170,7 @@ class ModelTests(unittest.TestCase):
             html=report(folder,exp,skills,dummy(),fixture=True).read_text(encoding="utf-8")
             self.assertNotIn("__MODEL_RESULTS__",html)
             self.assertIn('"mode": "协议自测"',html)
-            self.assertEqual(len(list(folder.glob("*.csv"))),6)
+            self.assertEqual(len(list(folder.glob("*.csv"))),8)
             for file in folder.glob("*.csv"):
                 with file.open(encoding="utf-8-sig",newline="") as f:
                     rows=csv.reader(f)

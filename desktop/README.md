@@ -1,23 +1,18 @@
-# SkillRebuild Windows 桌面版
+# SkillRebuild 技能实验桌面程序
 
-## 直接使用
+运行项目根目录的 **运行实验.cmd**。新版程序位于 `desktop\dist\SkillRebuild-Study\SkillRebuild.exe`，请保留同级的 `_internal` 文件夹。使用独立压缩包时先解压至可写位置。
 
-在 Windows 桌面双击 **SkillRebuild**。项目内的程序位于 `desktop\dist\SkillRebuild-Agents\SkillRebuild.exe`，请保留同目录的 `_internal` 文件夹。
+默认打开新建实验。使用「模型设置」配置模型接口。官方 DeepSeek Flash 使用非思考模式、温度 0 和 1024 token 的输出上限。用量按服务响应记录。三角色均为官方 Flash 且未手填单价时，按输入缓存命中、未命中、输出每百万 token 闲时 0.02、1、4 元和峰时 0.04、2、8 元估算区间。启动前按每次 900 输入和 150 输出估算，不含缓存折扣。价格可能调整，参见 [DeepSeek 计费说明](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，实际以账单为准。
 
-- **实验工作台** 默认选中模型试跑。每轮由影子模型撰写并试用候选 Skill。两组共用固定题库与评分程序，各自保存笔记。切换练习或移动指针可查看各观测点的平均恢复率。旧规则模拟记录仅供回看。
-- **模型配置** 支持兼容 Chat Completions 的本机或远程服务。填写接口根地址和模型 ID，再为四个角色分配配置。需密钥时填环境变量名，例如 `LAB_MODEL_KEY`。如该变量未设置，可以在确认请求时临时输入密钥。请勿把密钥写入模型名、网址或配置名。
-- **试跑与完整实验** 建议先点“保存并检查连接”，每份已绑定的配置将答一道题。检查、试跑和完整实验分别确认。默认试跑最多 22 次请求，完整实验最多 1,296 次。调整观测间隔会改变上限。使用远程服务可能产生费用。
-- **实验记录** 可筛选批次、查看均值和逐题明细，或用系统浏览器打开原始交互报告。“停止”将在当前步骤结束后生效。在未完成批次中点“继续此批次”可核对参数并复用已收到的响应。请勿同时从命令行续跑同一批次。
-- **Skill 版本** 在已完成的新模型批次中选择练习、题序、方法和轮次，查看本轮差异说明、决策依据、模型提议和保留的 Skill。原始版本保存在批次文件夹下的 `skills` 目录，旧版规则模拟没有这项记录。旧版断点与新版不兼容。
-- **导出记录表数据** 为已完成的模型批次生成三份 TSV，分别对应实验配置、实验结果和资源消耗。文件在对应批次的“表格追加_批次编号”内。桌面应用不会自动写入在线文档。
+项目内运行把批次写入项目根目录下的 **技能实验**。独立运行时使用程序所在目录。不会打包用户的个人接口配置、密钥和凭据。生成文件、原始答卷及批次 JSON 可能含任务内容，分享前请检查。
 
-## 文件位置
+本机推理是可选项。项目的 `本地推理` 文件夹内含 [Qwen2.5-1.5B-Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) 和 [llama.cpp b13793](https://github.com/ggml-org/llama.cpp/releases/tag/b13793) 的 Windows Vulkan 程序。独立运行时可将整个文件夹复制到程序旁。程序会验证文件清单和权重，启动独立回环服务，在批次结束后关闭它。内置任务在本机推理时约束输出字段和类型，并将规则草稿分成两个短段。该设置与远程推理条件不同。
 
-在上述项目路径启动时，沿用项目根目录的 `models.local.json`、`实验结果` 和 `模型结果`。如果使用独立压缩包，请先完整解压至可写文件夹，再运行程序。独立版在程序旁边保存新数据，不附带原项目中的个人配置或历史批次。应用内的“项目目录”会打开当前数据位置。
+左下角「旧版实验」和 `--research` 打开旧海洋工作台。旧版批次仍在 **复现实验** 下。早期课堂版保留 `--legacy` 入口，详见 [旧版说明](README-legacy.md)。
 
-## 重新构建
+## 从源码运行
 
-在项目根目录使用 Windows PowerShell 和 Python 3.13。仅使用打包好的程序时无需安装 Python。
+在项目根目录执行。已有可用的 desktop 虚拟环境时可跳过安装。
 
 ```powershell
 python -m venv desktop\.venv
@@ -25,16 +20,31 @@ python -m venv desktop\.venv
 .\desktop\.venv\Scripts\python.exe -B desktop\main.py
 ```
 
-关闭窗口后，可执行下面的测试和打包命令。重新打包会重建 `desktop\dist\SkillRebuild-Agents`，请不要在该文件夹内额外存放个人文件。
+## 测试和打包
 
 ```powershell
-.\desktop\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
-.\desktop\.venv\Scripts\python.exe -B -m unittest desktop.test_jobs desktop.test_history -v
+.\desktop\.venv\Scripts\python.exe -B -m unittest discover -s tests
+.\desktop\.venv\Scripts\python.exe -B -m unittest discover -s desktop -t .
+.\desktop\.venv\Scripts\python.exe -B desktop\study_preview.py
 .\desktop\.venv\Scripts\python.exe -B desktop\build.py
-Start-Process -FilePath .\desktop\dist\SkillRebuild-Agents\SkillRebuild.exe -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
-Get-Content -Encoding utf8 .\self-test.log
+Start-Process -FilePath .\desktop\dist\SkillRebuild-Study\SkillRebuild.exe -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
+Get-Content -Encoding utf8 .\study-self-test.log
 ```
 
-程序自检使用临时目录和内存模拟服务，退出码 0 表示通过。运行 `desktop\preview.py` 可在后台将当前界面预览输出到 `desktop\.checks`。预览包含本地实验统计，配置页只显示样例。
+预览使用临时目录，可在命令后追加批次编号以预览实际结果。截图在 `desktop\.checks\study`。构建只更新 SkillRebuild-Study 目录，保留旧的程序。个人文件和实验记录请保存在打包目录之外。
 
-[实验说明](../docs/模型实验说明.md) · [记录与导出](../docs/实验记录.md)
+## 代码位置
+
+| 组件 | 文件 |
+| --- | --- |
+| 新建实验、模型选择和用量预估 | study_setup.py |
+| 过程、归档和文件快照 | study_window.py |
+| 三组比较、观测点和逐题答卷 | study_results.py |
+| 实验执行、模型、题库和复算 | ../src/skillrebuild/study*.py |
+| 研究视图导航、批次与窗口 | ocean_window.py |
+| 总览、配置与实验历史 | ocean_pages.py |
+| 论文对照、表 4 复算与开发题 | ocean_guide.py |
+| 实验运行、暂停与逐步回放 | ocean_board.py |
+| 留出分析和恢复曲线 | ocean_analysis.py |
+| 视觉与组件 | ocean_ui.py、theme.py、art.py |
+| 离屏预览与打包自检 | study_preview.py |

@@ -17,6 +17,7 @@ from skillrebuild.model_study import Plan
 from skillrebuild.paths import ROOT
 from . import history
 from .art import BLUE, MUTED, icon, logo, shore
+from .activity import Example
 from .dialogs import Confirm, Running
 from .model_page import ModelPage
 from .records import Records, open_path
@@ -30,7 +31,7 @@ PAGES = (("实验工作台", "desk"), ("模型配置", "settings"), ("实验记�
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("SkillRebuild  ·  独立 Agent 实验平台")
+        self.setWindowTitle("SkillRebuild  ·  Agent 学习实验")
         self.setWindowIcon(QIcon(logo(64)))
         self.setMinimumSize(1000, 610)
         area = self.screen().availableGeometry()
@@ -64,12 +65,15 @@ class Window(QMainWindow):
         self.stack.addWidget(scroll(self.records))
         body.addWidget(self.stack, 1)
         self.home.start.connect(self.launch)
+        self.home.configure.connect(lambda: self.switch(1))
+        self.home.example.connect(self.show_example)
         self.models.saved.connect(self.update_status)
         self.models.checkRequested.connect(lambda: self.launch("check"))
         self.records.refreshed.connect(self.refresh)
         self.records.resume.connect(lambda b: self.launch(b.mode, b))
         self.records.selected.connect(self.show_plot)
         self.home.plot.details.connect(self.show_batch)
+        self.home.plot.replay.connect(self.records.replay_batch)
         self.switch(0)
         self.refresh()
 
@@ -104,6 +108,11 @@ class Window(QMainWindow):
         box.addLayout(links)
         return rail
 
+    def show_example(self):
+        dialog = Example(self)
+        dialog.exec()
+        dialog.deleteLater()
+
     def guide(self):
         dlg = QDialog(self)
         dlg.setWindowTitle("SkillRebuild 使用说明")
@@ -111,24 +120,25 @@ class Window(QMainWindow):
         body = vbox(dlg, 24, 12)
         for heading, content in (
             (
-                "目标与影子 Agent",
-                "目标 Agent 按自建 Skill 答题。两组影子 Agent 只看到目标的最终答复，各自分析差异并编写 SKILL.md。基线组按当前题比较，RSI 组同时复查历史功能项。无技能对照只参加留出评分。",
+                "先看一轮示例",
+                "点工作台右上的“看一轮示例”。目标按原始规则回答。两个影子各自作答、对照答案，编写自己的规则。影子 A 看当前题，影子 B 还检查以前答对的题有没有出错。",
             ),
             (
                 "模型配置",
-                "填写兼容 Chat Completions 的接口根地址和模型 ID。需要密钥时填环境变量名，如 LAB_API_KEY。变量不存在时，确认调用前可临时输入密钥。",
+                "填写兼容 Chat Completions 的接口根地址和模型 ID。可直接粘贴 API 密钥，保存到 Windows 后不再显示明文，也可清除。"
+                "还可使用环境变量，或在确认调用远程服务时临时输入。",
             ),
             (
-                "试跑与完整实验",
-                f"先检查连接，再用模型试跑潮位分区。默认试跑最多 {Plan(pilot=True).upper:,} 次请求，完整实验最多 {Plan().upper:,} 次。目标预算按技能、题序和方法分别计算。所有开发结束后再统一评分。",
+                "试跑与正式实验",
+                f"先试跑潮位题，最多 {Plan(pilot=True).upper:,} 次请求。正式实验可选一项或全部三项，默认全跑最多 {Plan().upper:,} 次请求。运行时可以切换回看已完成的轮次。",
             ),
             (
                 "查看结果",
-                "相对恢复率 =（更新组答对数 − 无技能组答对数）÷（原始技能组答对数 − 无技能组答对数）。分母非正的题序不计入均值。将指针移到曲线上可查看各观测点。",
+                "相对恢复率 =（影子答对数 − 无技能答对数）÷（原始技能答对数 − 无技能答对数）。分母非正时不计入均值。这里按答对数评分，与原论文的行为效用 NU 不可直接比较。达标调用数取首次观测到恢复率 ≥ 80% 的预算点。",
             ),
             (
                 "中断和导出",
-                "可续跑同版本、同配置的未完成批次。选择已完成的模型批次，点“Skill 版本”查看每轮差异、候选与保留的正文。可导出三份 TSV 数据。旧规则模拟记录仅供回看。",
+                "在实验记录里可继续未完成的实验。点“学习回放”对比答案和规则变化，点“导出”生成三份表格。旧规则模拟只供回看。",
             ),
         ):
             body.addWidget(label(heading, "section"))
@@ -142,10 +152,12 @@ class Window(QMainWindow):
     def update_status(self):
         try:
             validate_config(read_config())
-            text = "模型已配置"
+            text, ready = "模型已配置", True
         except (ValueError, OSError, KeyError, TypeError):
+            ready = False
             text = "配置待检查" if CONFIG_PATH.exists() else "模型未配置"
         self.model_link.setText("  " + text + "  ›")
+        self.home.set_ready(ready)
 
     def switch(self, index):
         for j, btn in enumerate(self.nav):
@@ -166,6 +178,7 @@ class Window(QMainWindow):
 
     def show_plot(self, batch):
         self.switch(0)
+        self.home.plot.show()
         self.home.plot.load(batch)
         self.stack.currentWidget().ensureWidgetVisible(self.home.plot)
 
@@ -173,7 +186,9 @@ class Window(QMainWindow):
         batches = history.scan(ROOT)
         self.records.load(batches, select)
         active = next((b for b in batches if b.complete and b.folder == select), None)
-        self.home.plot.load(active or next((b for b in batches if b.complete), None))
+        current = active or next((b for b in batches if b.complete and b.mode != "offline"), None)
+        self.home.plot.load(current)
+        self.home.plot.setVisible(current is not None)
 
     def launch(self, mode, batch=None):
         config, secrets = None, {}
@@ -193,7 +208,8 @@ class Window(QMainWindow):
             self.models.fields["model"].setFocus()
             QMessageBox.information(self, "请先配置模型", str(exc))
             return
-        confirm = Confirm(self, mode, config, params, resume)
+        only_skill = batch.only_skill if batch else (self.home.only_skill() if mode == "full" else None)
+        confirm = Confirm(self, mode, config, params, resume, only_skill)
         accepted = confirm.exec()
         secrets = confirm.take()
         confirm.deleteLater()
@@ -201,14 +217,15 @@ class Window(QMainWindow):
             secrets.clear()
             return
 
-        dialog = Running(self, (mode, config, secrets, *params, resume))
+        dialog = Running(self, (mode, config, secrets, *params, resume), only_skill)
         status, path, note = dialog.run()
         dialog.deleteLater()
         self.refresh(path.parent if path else None)
         if status == "done" and path:
             self.switch(0)
             self.stack.currentWidget().ensureWidgetVisible(self.home.plot)
-            self.notice.setText(note)
+            self.notice.setText("实验完成，点“学习回放”可逐轮对比。")
+            self.notice.setToolTip(note)
             self.timer.start(9000)
         elif status == "done":
             QMessageBox.information(self, "连接检查完成", note)

@@ -26,10 +26,21 @@ class Batch:
     interval: int | None
     complete: bool
     calls: int | None
+    protocol: str = ""
+    only_skill: str | None = None
 
     @property
     def title(self) -> str:
-        return _TITLES[self.mode]
+        return "单项实验" if self.only_skill else _TITLES[self.mode]
+
+    @property
+    def display_title(self) -> str:
+        if self.mode == "offline":
+            return self.title
+        version = re.fullmatch(r"ocean-notes-(v[0-9]+)", self.protocol)
+        if self.only_skill:
+            return f"单项 · {_SKILLS[self.only_skill]}"
+        return f"{self.title} {version[1] if version else '旧格式'}"
 
     @property
     def limit(self) -> int | None:
@@ -83,9 +94,12 @@ def _read_batch(folder, created, offline):
 
     complete = not (folder / "未完成.json").exists()
     meta = folder / ("实验参数.json" if complete else "未完成.json")
-    plan = json.loads(meta.read_text(encoding="utf-8-sig"))["plan"]
+    metadata = json.loads(meta.read_text(encoding="utf-8-sig"))
+    plan = metadata["plan"]
+    only = plan.get("only_skill")
     if (
         type(plan["pilot"]) is not bool
+        or (only is not None and (plan["pilot"] or only not in _SKILLS))
         or type(plan["seed"]) is not int
         or any(type(plan[k]) is not int or not 1 <= plan[k] <= 12 for k in ("budget", "interval"))
     ):
@@ -100,6 +114,8 @@ def _read_batch(folder, created, offline):
         plan["interval"],
         complete,
         _model_calls(folder, complete),
+        str(metadata.get("protocol", "")),
+        only,
     )
 
 
@@ -212,7 +228,8 @@ def curves(batch: Batch) -> dict[str, list[tuple[int, float | None, float | None
         return {}
     try:
         pilot = batch.mode == "pilot"
-        skills = ["潮位分区"] if pilot else list(_SKILLS.values())
+        selected = "tide" if pilot else batch.only_skill
+        skills = [_SKILLS[selected]] if selected else list(_SKILLS.values())
         trials = (1,) if pilot else (1, 2, 3)
         points = [*range(0, batch.limit, batch.interval), batch.limit]
         hits = _offline_hits(batch) if batch.mode == "offline" else _model_hits(batch)

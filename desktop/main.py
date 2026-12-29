@@ -1,8 +1,8 @@
 """Entry point for both source and packaged Windows editions."""
 
-from pathlib import Path
 import os
 import sys
+from pathlib import Path
 
 for key in ("LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2", "LANGSMITH_TRACING", "LANGSMITH_TRACING_V2"):
     os.environ[key] = "false"
@@ -35,9 +35,10 @@ def configure():
 
 def main():
     root = configure()
-    from PySide6.QtCore import QLockFile, QLibraryInfo, QTranslator
+    from PySide6.QtCore import QLibraryInfo, QLockFile, QTranslator
     from PySide6.QtGui import QFontDatabase
     from PySide6.QtWidgets import QApplication, QMessageBox
+
     from desktop.theme import style
 
     app = QApplication([sys.argv[0]])
@@ -50,18 +51,26 @@ def main():
     if translator.load("qtbase_zh_CN", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
         app.installTranslator(translator)
     if sys.argv[1:] == ["--self-test"]:
-        from desktop.selftest import check
+        from desktop.study_preview import check
 
         return check(app)
-    lock = QLockFile(str(root / ".skillrebuild-agents.lock"))
+    legacy = sys.argv[1:] == ["--legacy"]
+    lock = QLockFile(str(root / (".skillrebuild-agents.lock" if legacy else ".skillrebuild-ocean.lock")))
     if not lock.tryLock(100):
-        QMessageBox.information(
-            None, "SkillRebuild", "应用已在运行，或当前目录不可写。请检查任务栏和项目目录。"
-        )
+        QMessageBox.information(None, "SkillRebuild", "应用已在运行，或当前目录不可写。请检查任务栏和项目目录。")
         return 1
-    from desktop.window import Window
+    if legacy:
+        from desktop.window import Window
 
-    window = Window()
+        window = Window()
+    elif sys.argv[1:] == ["--research"]:
+        from desktop.ocean_window import ResearchWindow
+
+        window = ResearchWindow()
+    else:
+        from desktop.study_window import StudyWindow
+
+        window = StudyWindow()
     window.show()
     try:
         return app.exec()

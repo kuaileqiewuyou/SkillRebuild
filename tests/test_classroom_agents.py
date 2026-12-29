@@ -1,19 +1,19 @@
 """封闭课堂的隔离、笔记版本与恢复测试。仅使用内存桩和临时目录。"""
 
 import json
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from skillrebuild.agents.notes import Draft
 from skillrebuild.agents.student import ShadowAgent
+from skillrebuild.classroom_bank import SKILLS
 from skillrebuild.model_outputs import Recorder
 from skillrebuild.model_study import Plan, Study
 from skillrebuild.quiz_model import Reply, token_counts
-from skillrebuild.sea_tasks import SKILLS
 from skillrebuild.toy_rubrics import choices, manual, question_text
 
 
@@ -39,7 +39,13 @@ class NotebookModel:
         learned = card.startswith("课堂笔记第")
         code = 1 if role == "original" or learned else 2
         answers = [code] * len(sizes)
-        if self.regress and learned and len(sizes) == 2:
+        if (
+            self.regress
+            and learned
+            and len(sizes) == 2
+            and card == f"课堂笔记第{self.writes}版。"
+            and (len(self.calls) >= 2 and self.calls[-2][1].startswith("{"))
+        ):
             answers[0] = 2
         return Reply(answers, token_counts({}), "mock")
 
@@ -48,7 +54,8 @@ class ClassroomAgents(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
-    def run_lesson(self, model, plan=Plan(pilot=True, interval=1)):
+    def run_lesson(self, model, plan=None):
+        plan = plan or Plan(pilot=True, interval=1)
         rec = Recorder(model, self.folder, plan.upper, quiet=True)
         study = Study(plan, rec)
         output = study.run()
@@ -89,18 +96,18 @@ class ClassroomAgents(unittest.TestCase):
                 self.assertEqual(lesson["当前笔记"], notes[point - 1])
                 self.assertEqual(len(lesson["已学例题"]), point)
                 for item in lesson["已学例题"]:
-                    self.assertEqual(set(item), {"题面", "教师选择", "我的选择"})
+                    self.assertEqual(set(item), {"题面", "教师作答", "我的作答"})
                     question = next(
                         q for q in SKILLS[skill]["dev"] if question_text(skill, q) == item["题面"]
                     )
-                    self.assertEqual(item["教师选择"], choices(skill, question)[0])
+                    self.assertEqual(item["教师作答"], choices(skill, question)[0])
                 note = row["draft"]["skill"]
                 self.assertNotIn(note, written)
                 written.add(note)
                 notes[point] = note
             else:
                 # 当轮首次作答用上一次笔记，复核和评分精确使用各自版本。
-                saved_point = point - 1 if row["purpose"] == "当前题" else point
+                saved_point = point - 1 if row["purpose"] == "保留版复测" else point
                 self.assertEqual(body.splitlines()[1], notes[saved_point] or "无额外说明。")
         self.assertEqual(len(versions), 3 * 3 * 2)
         self.assertEqual(len(written), 3 * 3 * 2 * 2)
@@ -123,6 +130,89 @@ class ClassroomAgents(unittest.TestCase):
         last = root / "review" / "trial-01" / "round-02"
         self.assertFalse((last / "candidate" / "SKILL.md").exists())
         self.assertIn("课堂笔记第3版。", (last / "retained" / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertEqual(run["basic"]["checks"], 0)
+        self.assertEqual(run["review"]["checked"], 1)
+        self.assertEqual(run["review"]["checks"], 0)
+
+    def test_only_next_class_after_rollback_gets_fixed_error_tags(self):
+        model = NotebookModel(regress=True)
+        rec, _, result = self.run_lesson(model, Plan(budget=4, interval=1))
+        key = "上轮回退后需订正的旧例题"
+        for row, (_, content) in zip(rec.rows, model.calls, strict=True):
+            if "draft" not in row:
+                continue
+            lesson = json.loads(content)
+            if row["role"] == "review" and row["point"] == 3:
+                self.assertEqual(len(lesson[key]), 1)
+                self.assertEqual(set(lesson[key][0]), {"例题序号", "错误类型"})
+                self.assertEqual(lesson[key][0]["例题序号"], 1)
+                self.assertNotIn(manual(row["skill"]), content)
+            else:
+                self.assertNotIn(key, lesson)
+        for skill in result:
+            for run in skill["runs"]:
+                base, review = run["basic"], run["review"]
+                self.assertEqual(run["teacher_disagreements"], 0)
+                self.assertEqual((review["rollbacks"], base["rollbacks"]), (1, 0))
+                self.assertEqual((review["candidate_losses"], review["lost"]), (1, 0))
+                self.assertEqual((base["candidate_losses"], base["lost"]), (1, 1))
+                self.assertEqual([r["version"] for r in review["rounds"]], [1, 1, 2, 3])
+                next_round = review["rounds"][2]
+                self.assertEqual(next_round["correction_checked"], 1)
+                self.assertEqual(next_round["correction_passed"], 1)
+                self.assertTrue(next_round["correction"])
+
+    def test_unchanged_versions_are_not_counted_as_rechecks(self):
+        class Unchanged(NotebookModel):
+            def write(self, role, lesson):
+                self.writes = 0
+                return super().write(role, lesson)
+
+        _, _, result = self.run_lesson(Unchanged())
+        for role in ("basic", "review"):
+            part = result[0]["runs"][0][role]
+            self.assertEqual(part["rounds"][-1]["decision"], "保持")
+            self.assertEqual((part["checked"], part["checks"], part["accepted"]), (1, 0, 1))
+
+    def test_same_sheet_retest_noise_is_not_a_candidate_regression(self):
+        class Variable(NotebookModel):
+            def answer(self, role, sheet, sizes):
+                reply = super().answer(role, sheet, sizes)
+                if role in ("basic", "review") and len(sizes) == 2:
+                    reply.ids[0] = 2
+                return reply
+
+        model = Variable()
+        rec, _, result = self.run_lesson(model)
+        sheets = {}
+        for row, (_, sheet) in zip(rec.rows, model.calls, strict=True):
+            if row["purpose"] in ("保留版复测", "候选复核"):
+                key = row["role"], row["point"]
+                questions = sheet.splitlines()[2:]
+                if row["purpose"] == "保留版复测":
+                    sheets[key] = questions
+                else:
+                    self.assertEqual(sheets[key], questions)
+        run = result[0]["runs"][0]
+        for role in ("basic", "review"):
+            part = run[role]
+            self.assertEqual(len(part["rounds"][1]["retest_losses"]), 1)
+            self.assertEqual((part["checks"], part["lost"], part["rollbacks"]), (0, 0, 0))
+
+    def test_invalid_retest_cannot_create_a_gain(self):
+        class Missing(NotebookModel):
+            def answer(self, role, sheet, sizes):
+                reply = super().answer(role, sheet, sizes)
+                if role == "review" and len(sizes) == 2 and not self.calls[-2][1].startswith("{"):
+                    reply.ids[0] = None
+                return reply
+
+        _, _, result = self.run_lesson(Missing())
+        part = result[0]["runs"][0]["review"]
+        self.assertEqual(part["checks"], 0)
+        self.assertEqual(part["rounds"][1]["decision"], "不采用")
+        self.assertFalse(part["rounds"][1]["retest_valid"])
+        self.assertIsNone(part["rounds"][1]["gain"])
 
     def test_grading_reuses_only_accepted_snapshot(self):
         model = NotebookModel(regress=True)
@@ -171,7 +261,7 @@ class ClassroomAgents(unittest.TestCase):
         student = ShadowAgent("tide", unexpected, unexpected)
         test = SKILLS["tide"]["test"][0]
         with self.assertRaises(ValueError):
-            student.attempt(test)
+            student.attempt([test])
         with self.assertRaises(ValueError):
             student.learn(test, "低位", None)
         with self.assertRaises(ValueError):

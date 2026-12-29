@@ -1,35 +1,44 @@
-"""保存选择题、学习笔记和用量。断点重放逐次核对请求，禁止跨实验混用。"""
+"""保存课堂答卷、学习笔记和用量。断点重放逐次核对请求，禁止跨实验混用。"""
 
 import csv
-from dataclasses import asdict
-from datetime import datetime
 import hashlib
 import json
+from dataclasses import asdict
+from datetime import datetime
 
-from .model_config import comparable, profiles, local_endpoints
-from .paths import ROOT, TEMPLATES, DATASETS
-from .agents.notes import Draft, WRITING, SCHEMA
+from .agents.notes import SCHEMA, WRITING, Draft
+from .classroom_bank import BANK_PATH, SKILLS
+from .evaluation import diagnostics, group_scores, paired_rows
+from .model_config import CLIENT_TIMEOUT_SECONDS, comparable, local_endpoints, profiles
+from .paths import ROOT, TEMPLATES
 from .quiz_model import INSTRUCTION
 from .toy_rubrics import manual
-from .sea_tasks import SKILLS
 
 OUTPUT = ROOT / "模型结果"
 TOKENS = ("prompt_tokens", "completion_tokens", "total_tokens")
+REQUEST_SETTINGS = {"generation_parameters": "service_default", "client_timeout_seconds": CLIENT_TIMEOUT_SECONDS}
 
 
 def digest(obj):
     return hashlib.sha256(json.dumps(obj, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
+def _plan_data(plan):
+    # 原有试跑与完整实验保留旧字段，既有断点仍可复用。
+    return {k: v for k, v in asdict(plan).items() if v is not None}
+
+
 def identify(plan, config):
     return digest(
         [
-            asdict(plan),
+            _plan_data(plan),
             profiles(config),
+            REQUEST_SETTINGS,
             INSTRUCTION,
             WRITING,
             SCHEMA,
-            (DATASETS / "sea_tasks.json").read_text(encoding="utf-8"),
+            BANK_PATH.read_text(encoding="utf-8"),
+            SKILLS["tide"]["pilot"],
             [manual(s) for s in plan.skills],
         ]
     )
@@ -47,13 +56,12 @@ def begin(plan, config, resume=False):
     folder.mkdir(parents=True)
     summary = {
         "id": fingerprint,
-        "plan": asdict(plan),
+        "plan": _plan_data(plan),
         "protocol": SCHEMA,
+        "bank_sha256": hashlib.sha256(BANK_PATH.read_bytes()).hexdigest(),
         "local_endpoints": local_endpoints(config),
-        "agents": {
-            k: {key: p[key] for key in ("model", "temperature", "max_tokens", "timeout")}
-            for k, p in profiles(config).items()
-        },
+        **REQUEST_SETTINGS,
+        "agents": {k: {"model": p["model"]} for k, p in profiles(config).items()},
     }
     (folder / "未完成.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     return folder
@@ -217,11 +225,13 @@ def report(folder, study, skills, config, *, fixture=False):
     if rec.pos != len(rec.rows):
         raise ValueError("当前实验与断点长度不同，未生成混合报告。")
     loaded = {row["returned_model"] for row in rec.rows if row["returned_model"]}
+    fixture = fixture or bool(loaded.intersection({"offline-self-test", "mock"}))
     data = dict(
-        mode="协议自测" if fixture else ("试跑" if plan.pilot else "完整实验"),
+        mode="协议自测" if fixture else plan.title,
         comparable=comparable(config) and len(loaded) <= 1,
         local_endpoints=local_endpoints(config),
         models={role: p["model"] for role, p in profiles(config).items()},
+        **REQUEST_SETTINGS,
         budget=plan.limit,
         checkpoints=plan.points,
         trials=plan.trials,
@@ -233,10 +243,26 @@ def report(folder, study, skills, config, *, fixture=False):
     data["write_errors"] = sum(bool(r.get("draft", {}).get("error")) for r in rec.rows)
     data["invalid_test"] = sum(r[7] is None for r in study.details)
     data["invalid_dev"] = sum(r["ids"].count(None) for r in rec.rows if r["stage"] == "开发")
+    data["diagnostics"] = diagnostics(skills, study.details, rec.rows, plan)
+    data["bank_sha256"] = hashlib.sha256(BANK_PATH.read_bytes()).hexdigest()
+    data["missing_model"] = sum(not r["returned_model"] for r in rec.rows)
+    write_table(
+        folder,
+        "配对比较",
+        "技能 重复序号 题序种子 目标调用观测点 原始答对 无技能答对 基线答对 复查答对 复查减基线题数 恢复率差值 "
+        "基线独对 复查独对 目标反馈不一致次数 复查可触发轮数 复查回退次数 基线影子开发请求 复查影子开发请求 "
+        "基线影子开发Token 复查影子开发Token 基线组开发总请求 复查组开发总请求 基线组开发总Token 复查组开发总Token 解释提示",
+        paired_rows(skills, data["diagnostics"]),
+    )
+    write_table(
+        folder, "留出分项", "技能 重复序号 角色 观测点 分项 题数 答对 正确率 无效答卷",
+        group_scores(study.details),
+    )
     write_table(
         folder,
         "评分汇总",
-        "技能 重复序号 题序种子 角色 总题数 答对 相对恢复率 首次达80%的目标调用 开发目标调用 通过项复查数 退化数 退化率",
+        "技能 重复序号 题序种子 角色 总题数 答对 相对恢复率 首次达80%的目标调用 开发目标调用 通过项复查数 退化数 退化率 "
+        "有效候选复核轮数 可触发轮数 候选退化项次 采纳次数 回退次数",
         study.totals,
     )
     write_table(
@@ -248,19 +274,22 @@ def report(folder, study, skills, config, *, fixture=False):
     write_table(
         folder,
         "开发记录",
-        "技能 重复序号 方法 目标调用 开发题 目标输出 修改前 候选 决策后 决策 说明 通过项 总项数 失败类型 旧通过项 候选退化 候选修复 候选净增题数 实际退化 说明卡",
+        "技能 重复序号 方法 目标调用 开发题 目标输出 修改前 候选 决策后 决策 说明 通过项 总项数 失败类型 旧通过项 "
+        "候选退化 候选修复 候选净增题数 实际退化 说明卡 通过项复查数 保留版本号 退化项名称 修复项名称 "
+        "本轮收到的订正 本轮复核订正题数 本轮候选答对订正题数 保留版复测失分项 保留版复测有效",
         study.devrows,
     )
     write_table(
         folder,
         "功能项",
-        "技能 重复序号 方法 目标调用 功能项 题数 通过题数 全部通过 失败类型 候选退化 候选修复 实际退化",
+        "技能 重复序号 方法 目标调用 功能项 题数 通过题数 全部通过 失败类型 候选退化 候选修复 实际退化 "
+        "已复查旧通过项 旧题原有错误 旧题候选错误 旧题保留版复测错误 保留版复测失分",
         study.features,
     )
     write_table(
         folder,
         "Skill版本",
-        "技能 重复序号 方法 目标调用 差异说明 候选Skill 决策 保留Skill 失败类型 决策依据",
+        "技能 重复序号 方法 目标调用 差异说明 候选Skill 决策 保留Skill 失败类型 决策依据 保留版本号 本轮收到的订正 候选退化项",
         study.versions,
     )
     fields = ["skill", "trial", "method", "role", "stage", "point", "purpose", "returned_model", *TOKENS]

@@ -77,6 +77,18 @@ class HistoryTests(unittest.TestCase):
         (folder / "评分汇总.csv").write_text("技能,角色,相对恢复率\ntide,basic,error\n", encoding="utf-8")
         self.assertEqual(summarize(batch), [])
 
+    def test_protocols_distinguish_old_and_new_batches(self):
+        for day, protocol in enumerate(("", "ocean-notes-v2", "ocean-notes-v3"), 1):
+            meta = self.model(day, True, True) / "实验参数.json"
+            data = json.loads(meta.read_text(encoding="utf-8"))
+            if protocol:
+                data["protocol"] = protocol
+                meta.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(
+            [batch.display_title for batch in scan(self.root)],
+            ["模型试跑 v3", "模型试跑 v2", "模型试跑 旧格式"],
+        )
+
     def test_offline_curves_use_hits_and_reject_missing_round(self):
         path = self.folder("实验结果", 1)
         totals = ["技能,方法,重复序号,种子,开发调用次数,默认答对,原始技能答对,最终答对"]

@@ -1,13 +1,75 @@
-"""Plot the paired estimates at recorded checkpoints only."""
+"""在同一批次内对照最终答对数与各次观测的相对恢复率。"""
 
+from dataclasses import dataclass
 import math
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QLinearGradient
 from PySide6.QtWidgets import QButtonGroup, QFrame, QVBoxLayout, QWidget
 
-from .art import BLUE, TEAL, MUTED
+from .art import MUTED
 from .theme import button, divider, label, row, vbox
 from . import history
+
+BLUE = "#285dec"
+TEAL = "#087e72"
+SCORE_ROLES = {
+    "original": ("目标 Agent", "#7253CE", "#f4f0ff"),
+    "basic": ("影子 A", BLUE, "#eef4ff"),
+    "review": ("影子 B", TEAL, "#e9f8f5"),
+    "plain": ("无技能对照", "#53627a", "#f2f5f9"),
+}
+
+
+@dataclass(frozen=True)
+class FinalScores:
+    hits: dict[str, int]
+    total: int
+    trials: int
+    eligible: int
+
+
+def final_scores(batch, *, check_curve=False):
+    """每个技能都须有齐全的题序和角色。不能把缺项、无效答卷或旧规则模拟当作零分。"""
+    if not batch or not batch.complete or batch.mode not in ("pilot", "full"):
+        return {}
+    path = batch.folder / "评分汇总.csv"
+    if path.is_symlink() or not path.is_file():
+        return {}
+    pilot = batch.mode == "pilot"
+    trials, count = (1, 6) if pilot else (3, 24)
+    selected = "tide" if pilot else batch.only_skill
+    skills = (selected,) if selected else tuple(history._SKILLS)
+    table = {}
+    try:
+        # 有曲线时，同一题序的四个最终答对数还须与逐题记录一致。
+        details = history._model_hits(batch) if check_curve else None
+        for row in history._rows(path):
+            skill, trial, role = row["技能"], int(row["重复序号"]), row["角色"]
+            hits = int(row["答对"])
+            key = skill, trial, role
+            if (key in table or skill not in skills or role not in SCORE_ROLES
+                    or not 1 <= trial <= trials or int(row["总题数"]) != count or not 0 <= hits <= count):
+                return {}
+            if "题序种子" in row and int(row["题序种子"]) != batch.seed + trial - 1:
+                return {}
+            if details is not None:
+                point = 0 if role in ("original", "plain") else batch.limit
+                if details[history._SKILLS[skill], trial, role, point] != hits:
+                    return {}
+            table[key] = hits
+        if len(table) != len(skills) * trials * len(SCORE_ROLES):
+            return {}
+        order = range(1, trials + 1)
+        return {
+            history._SKILLS[s]: FinalScores(
+                {role: sum(table[s, t, role] for t in order) for role in SCORE_ROLES},
+                count * trials,
+                trials,
+                sum(table[s, t, "original"] > table[s, t, "plain"] for t in order),
+            ) for s in skills
+        }
+    except history._READ_ERRORS:
+        return {}
 
 
 def pct(x):
@@ -22,8 +84,8 @@ class Curve(QWidget):
         self.points = []
         self.active = None
         self.setMouseTracking(True)
-        self.setMinimumSize(320, 166)
-        self.setAccessibleName("按开发目标调用次数绘制的相对恢复率曲线")
+        self.setMinimumSize(320, 157)
+        self.setAccessibleName("横轴为向目标提问的次数，纵轴为相对恢复率")
 
     def set_points(self, points):
         self.points = points
@@ -32,7 +94,7 @@ class Curve(QWidget):
         self.update()
 
     def plot_rect(self):
-        return QRectF(53, 15, self.width() - 74, self.height() - 47)
+        return QRectF(59, 15, self.width() - 80, self.height() - 43)
 
     def mouseMoveEvent(self, event):
         if self.points:
@@ -83,7 +145,7 @@ class Curve(QWidget):
                 p.drawLine(QPointF(r.left(), line_y), QPointF(r.right(), line_y))
                 p.setPen(QColor(MUTED))
                 p.drawText(
-                    QRectF(0, line_y - 10, 42, 20), Qt.AlignRight | Qt.AlignVCenter, f"{i * step:.0%}"
+                    QRectF(0, line_y - 10, 50, 20), Qt.AlignRight | Qt.AlignVCenter, f"{i * step:.0%}"
                 )
             for n, *_ in self.points:
                 p.drawText(QRectF(x(n) - 16, r.bottom() + 6, 32, 20), Qt.AlignCenter, str(n))
@@ -123,25 +185,28 @@ class Curve(QWidget):
 
 class ResultPlot(QFrame):
     details = Signal(object)
+    replay = Signal(object)
 
     def __init__(self):
         super().__init__(objectName="card")
-        body = vbox(self, 22, 10)
+        body = vbox(self, 18, 7)
         header = row()
-        header.addWidget(label("相对恢复率", "section"))
+        header.addWidget(label("实验结果", "section"))
         self.mode = label("", "tag")
         header.addWidget(self.mode)
         self.time = label("", "small")
         header.addWidget(self.time)
         header.addStretch()
-        self.detail = button("查看记录  →", lambda: self.details.emit(self.batch), "link")
+        self.replay_button = button("  学习回放", lambda: self.replay.emit(self.batch), "link", "history", BLUE)
+        header.addWidget(self.replay_button)
+        self.detail = button("查看记录  ›", lambda: self.details.emit(self.batch), "link")
         header.addWidget(self.detail)
         body.addLayout(header)
         self.empty = label("运行一次实验后，这里会显示两种方法在各观测点的平均恢复率。", "muted", True)
         self.empty.setAlignment(Qt.AlignCenter)
         body.addWidget(self.empty, 1)
         self.canvas = QWidget()
-        layout = vbox(self.canvas, 0, 8)
+        layout = vbox(self.canvas, 0, 7)
         tabs = row(6)
         self.skills = QButtonGroup(self)
         for i in range(3):
@@ -151,9 +216,36 @@ class ResultPlot(QFrame):
             tabs.addWidget(tab)
         self.skills.idClicked.connect(self.select)
         tabs.addStretch()
-        tabs.addWidget(label("横轴为每组开发目标调用次数", "small"))
+        self.score_title = label("", "muted")
+        tabs.addWidget(self.score_title)
         layout.addLayout(tabs)
-        center = row(18)
+        self.score_strip = QWidget()
+        strip = row(9)
+        strip.setContentsMargins(0, 0, 0, 0)
+        self.score_strip.setLayout(strip)
+        self.score_labels = {}
+        for role, (name, color, tint) in SCORE_ROLES.items():
+            tile = QFrame(objectName="score")
+            tile.setStyleSheet(f"QFrame#score {{ background:{tint}; border-radius:8px; }}")
+            block = row(4)
+            block.setContentsMargins(11, 7, 11, 7)
+            tile.setLayout(block)
+            title = label(name)
+            title.setStyleSheet(f"color:{color};font-size:13px;")
+            block.addWidget(title)
+            block.addStretch()
+            value = label()
+            value.setStyleSheet(f"color:{color};font-family:'Segoe UI';font-size:18px;font-weight:600;")
+            block.addWidget(value)
+            self.score_labels[role] = value
+            strip.addWidget(tile, 1)
+        layout.addWidget(self.score_strip)
+        self.explanation = label("", "muted", True)
+        layout.addWidget(self.explanation)
+        self.chart = QWidget()
+        center = row(16)
+        center.setContentsMargins(0, 0, 0, 0)
+        self.chart.setLayout(center)
         self.curve = Curve()
         self.curve.sampled.connect(self.legend)
         center.addWidget(self.curve, 1)
@@ -183,31 +275,43 @@ class ResultPlot(QFrame):
         side.addStretch()
         side.addStrut(140)
         center.addLayout(side)
-        layout.addLayout(center, 1)
+        layout.addWidget(self.chart, 1)
         body.addWidget(self.canvas, 1)
+        self.load(None)
 
     def load(self, batch):
         self.batch = batch
         self.data = history.curves(batch) if batch else {}
+        self.finals = final_scores(batch, check_curve=bool(self.data))
+        self.curve.set_points([])
         self.mode.setVisible(batch is not None)
         self.detail.setVisible(batch is not None)
-        self.mode.setText(batch.title if batch else "")
-        modern = batch and (batch.folder / "Skill版本.csv").is_file()
+        self.mode.setText(batch.display_title if batch else "")
+        modern = bool(batch and batch.complete and batch.mode != "offline"
+                      and (batch.folder / "Skill版本.csv").is_file()
+                      and not (batch.folder / "Skill版本.csv").is_symlink())
+        self.replay_button.setVisible(modern)
+        names = list(self.data or self.finals)
         for widget, name in zip(
-            self.series_names, ("影子 · 基线", "影子 · RSI") if modern else ("逐轮更新", "历史复查")
+            self.series_names, ("影子 A · 基础学习", "影子 B · 带复查")
+            if batch and batch.mode != "offline" else ("逐轮更新", "历史复查")
         ):
             widget.setText(name)
         self.time.setText(batch.created.strftime("%Y-%m-%d  %H:%M") if batch else "")
-        self.canvas.setVisible(bool(self.data))
-        self.empty.setVisible(not self.data)
-        if not self.data:
+        self.canvas.setVisible(bool(names))
+        self.empty.setVisible(not names)
+        self.score_strip.hide()
+        for value in self.score_labels.values():
+            value.clear()
+        self.score_title.clear()
+        self.explanation.clear()
+        if not names:
             self.empty.setText(
                 "未能读取完整的逐轮数据，请在实验记录中核对明细。"
                 if batch
                 else "运行一次实验后，这里会显示两种方法在各观测点的平均恢复率。"
             )
             return
-        names = list(self.data)
         for i, tab in enumerate(self.skills.buttons()):
             tab.setVisible(i < len(names))
             if i < len(names):
@@ -217,10 +321,42 @@ class ResultPlot(QFrame):
     def select(self, i):
         tab = self.skills.button(i)
         tab.setChecked(True)
-        self.curve.set_points(self.data[tab.text()])
+        skill = tab.text()
+        summary = self.finals.get(skill)
+        points = self.data.get(skill, [])
+        self.score_strip.setVisible(summary is not None)
+        self.score_title.setText("")
+        note = "相对恢复率以无技能对照为 0%，目标 Agent 为 100%。横轴为每组向目标提问的次数。"
+        if summary:
+            suffix = " · 3 次合计" if summary.trials == 3 else ""
+            self.score_title.setText("最终答对题数" + suffix)
+            for role, value in self.score_labels.items():
+                value.setText(f"{summary.hits[role]}/{summary.total}")
+            if not summary.eligible:
+                note = "目标 Agent 的答对数没有超过无技能对照，相对恢复率不适用。"
+            elif not points:
+                note = "逐题记录不完整，无法绘制相对恢复率曲线。"
+            elif summary.eligible < summary.trials:
+                excluded = summary.trials - summary.eligible
+                note = (f"有 {excluded} 次目标答对数未超过无技能对照，恢复率不适用。"
+                        f"曲线仅统计其余 {summary.eligible} 次。横轴为每组提问次数。")
+            elif summary.trials > 1:
+                note = "每次以无技能对照为 0%、目标 Agent 为 100%，再取三次恢复率的平均值。横轴为每组提问次数。"
+        elif self.batch.mode == "offline":
+            note = "这是旧版规则模拟，仅展示模拟恢复率。横轴为每组调用次数。"
+        else:
+            self.score_title.setText("评分汇总缺失或不一致")
+        self.explanation.setText(note)
+        self.chart.setVisible(bool(points) and (not summary or summary.eligible > 0))
+        self.curve.set_points(points)
 
     def legend(self, data):
         if data:
-            self.point.setText(f"第 {data[0]} 次调用后 · 均值" if data[0] else "初始状态 · 均值")
+            text = f"提问 {data[0]} 次后" if data[0] else "学习前"
+            self.point.setText(text if self.batch.mode == "pilot" else text + " · 均值")
             for value, item in zip(self.values, data[1:]):
                 value.setText(pct(item))
+        else:
+            self.point.clear()
+            for value in self.values:
+                value.clear()
