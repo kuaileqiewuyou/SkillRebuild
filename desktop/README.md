@@ -1,14 +1,14 @@
 # SkillRebuild 技能实验桌面程序
 
-运行项目根目录的 **运行实验.cmd**。新版程序位于 `desktop\dist\SkillRebuild-Behavior\SkillRebuild.exe`，请保留同级的 `_internal` 文件夹。使用独立压缩包时先解压至可写位置。
+首次从 GitHub 下载源码，请先按[从源码运行](#从源码运行)安装依赖。以后可以双击项目根目录的 **运行实验.cmd**。它会优先启动已打包的 `desktop\dist\SkillRebuild-Behavior\SkillRebuild.exe`，找不到时再从源码启动。使用独立压缩包时请完整解压至可写位置，保留同级的 `_internal` 文件夹。
 
 默认打开新建实验。使用「模型设置」配置模型接口。官方 DeepSeek Flash 使用非思考模式和 1024 token 的输出上限。仓配任务中，目标和评测温度为 0.2，重建温度为 0.7，top-p 均为 0.95。旧版字段任务温度为 0。用量按服务响应记录。三角色均为官方 Flash 且未手填单价时，按输入缓存命中、未命中、输出每百万 token 闲时 0.02、1、4 元和峰时 0.04、2、8 元估算区间。启动前按每次 900 输入和 150 输出估算，不含缓存折扣。价格可能调整，参见 [DeepSeek 计费说明](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，实际以账单为准。
 
 项目内运行把批次写入项目根目录下的 **技能实验**。独立运行时使用程序所在目录。不会打包用户的个人接口配置、密钥和凭据。生成文件、原始答卷及批次 JSON 可能含任务内容，分享前请检查。
 
-本机推理是可选项。项目的 `本地推理` 文件夹内含 [Qwen2.5-1.5B-Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) 和 [llama.cpp b13793](https://github.com/ggml-org/llama.cpp/releases/tag/b13793) 的 Windows Vulkan 程序。独立运行时可将整个文件夹复制到程序旁。程序会验证文件清单和权重，启动独立回环服务，在批次结束后关闭它。内置任务在本机推理时约束输出字段和类型，并将规则草稿分成两个短段。该设置与远程推理条件不同。
+本机推理需要另备 `本地推理` 目录。源码仓库不含模型权重或推理程序。程序读取 `本地推理/qwen1.5.gguf`（[Qwen2.5-1.5B-Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF)）和 `本地推理/bin/` 下的 [llama.cpp b13793](https://github.com/ggml-org/llama.cpp/releases/tag/b13793) Windows Vulkan 程序及配套文件，启动前[校验权重和文件清单](../src/skillrebuild/study_local.py)。独立运行时可将整个目录复制到程序旁。本机推理会约束输出字段和类型，并将规则草稿分成两个短段。该设置与远程推理条件不同。
 
-左下角「旧版实验」和 `--research` 打开旧海洋工作台。旧版批次仍在 **复现实验** 下。早期课堂版保留 `--legacy` 入口，详见 [旧版说明](README-legacy.md)。
+左下角「旧版实验」和 `--research` 打开[海洋练习工作台](../docs/Daydreaming方法复现.md)。早期课堂版保留 `--legacy` 入口，详见[旧版说明](README-legacy.md)。
 
 ## 从源码运行
 
