@@ -28,6 +28,7 @@ def run(
     *,
     secrets=None,
     prices=None,
+    eval_repeats=1,
     emit=lambda _: None,
     checkpoint=lambda: None,
 ):
@@ -36,7 +37,7 @@ def run(
         role: study_local.MODEL if value == LOCAL else profiles[value]["model"]
         for role, value in bindings.items()
     }
-    batch = plan(task, budget, repeats, seed, names)
+    batch = plan(task, budget, repeats, seed, names, eval_repeats)
     local = LOCAL in bindings.values()
     active = {n: profiles[n].copy() for n in set(bindings.values()) if n != LOCAL}
     alias = "OnDeviceQwen"
@@ -50,6 +51,8 @@ def run(
     batch["flash_roles"] = [k for k, v in bindings.items() if v in active and official_flash(active[v])]
     if batch["flash_roles"]:
         batch["flash_options"] = FLASH_OPTIONS.copy()
+        if "sampling" in batch:
+            batch["flash_options"].pop("temperature")
     batch["custom_source"] = (
         task.key == "custom" or task.folder.resolve() != (DATASETS / "study" / task.key).resolve()
     )
@@ -63,7 +66,18 @@ def run(
             config = {"models": active, "agents": dict.fromkeys(LEGACY_ROLES, selected["target"])}
             checkpoint()
             with StudyModels(config, selected, secrets=secrets) as client:
-                Experiment(task, batch, client, selected, rates, emit, checkpoint).run()
+                engine = Experiment
+                if task.key == "fulfillment":
+                    from .study_workflow import Workflow
+
+                    engine = Workflow
+                    client.sampling = batch["sampling"]
+                    client.local_seed = {
+                        role: seed + i * 1_000_000
+                        for i, role in enumerate(("target", "builder", "evaluator"))
+                        if role in batch["on_device"]
+                    }
+                engine(task, batch, client, selected, rates, emit, checkpoint).run()
     except Stopped:
         batch.update(status="stopped", error="已停止，未完成的答卷不计入正式成绩。")
     except StudyModelError as exc:

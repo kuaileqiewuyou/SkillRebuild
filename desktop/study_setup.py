@@ -19,11 +19,10 @@ from PySide6.QtWidgets import (
 )
 
 from skillrebuild import model_config, study_local
-from skillrebuild.study import ROLES, schedule
-from skillrebuild.study_input import load_task
+from skillrebuild.study import ROLES, allocation, schedule
+from skillrebuild.study_input import TASK_OPTIONS, load_task
 from skillrebuild.study_models import estimate, flash_range, official_flash
 from skillrebuild.study_run import LOCAL
-from skillrebuild.study_tasks import TASKS
 
 from .model_page import ModelPage, _Picker
 from .ocean_ui import badge, clear, text
@@ -97,8 +96,10 @@ class Setup(QWidget):
         source = row(10)
         self.selector = combo()
         self.selector.setAccessibleName("目标技能")
-        for key, name in TASKS.items():
-            self.selector.addItem(name, key)
+        for key, name in TASK_OPTIONS.items():
+            self.selector.addItem(
+                name + ("   ·   多步骤评测" if key == "fulfillment" else "   ·   字段评测"), key
+            )
         source.addWidget(self.selector, 1)
         self.choose = button("  选择文件夹", self.choose_folder, "", "folder")
         self.choose.setToolTip("导入自有 SKILL.md 和 benchmark.json，支持 references/规则.md。")
@@ -130,7 +131,15 @@ class Setup(QWidget):
         self.budget.setSuffix(" 次")
         self.repeats = spin(1, 5, 1)
         self.repeats.setSuffix(" 次")
-        inputs(box, [("每次目标调用预算", self.budget), ("独立重复", self.repeats)])
+        self.eval_repeats = spin(1, 7, 1)
+        self.eval_repeats.setSuffix(" 次")
+        self.repeats.setToolTip("每次从头生成技能，开发题顺序随种子变化。")
+        self.eval_repeats.setToolTip("同一份技能、同一道留出题，重新执行并作答。")
+        inputs(
+            box, [("每次目标调用预算", self.budget), ("独立重建", self.repeats), ("每题评测", self.eval_repeats)]
+        )
+        self.scope = label("", "muted", True)
+        box.addWidget(self.scope)
         self.more = button("高级设置  ›", None, "link")
         self.more.setCheckable(True)
         box.addWidget(self.more, 0, Qt.AlignLeft)
@@ -163,6 +172,7 @@ class Setup(QWidget):
         box.addStretch()
         self.budget.valueChanged.connect(self.summary)
         self.repeats.valueChanged.connect(self.summary)
+        self.eval_repeats.valueChanged.connect(self.summary)
         self.selector.currentIndexChanged.connect(self.select)
         for c in self.models.values():
             c.currentIndexChanged.connect(self.update_prices)
@@ -170,12 +180,13 @@ class Setup(QWidget):
         self.select()
 
     def toggle(self, opened):
-        self.more.setText("收起设置  ⌃" if opened else "高级设置  ›")
+        self.more.setText("收起设置" if opened else "高级设置  ›")
         self.extra.setVisible(opened)
 
     def preset(self, cap, repeat):
         self.budget.setValue(cap)
         self.repeats.setValue(repeat)
+        self.eval_repeats.setValue(repeat if self.task and self.task.key == "fulfillment" else 1)
         self.summary()
 
     def refresh(self):
@@ -215,7 +226,12 @@ class Setup(QWidget):
             self.about.setText(str(exc))
         if self.task:
             t = self.task
-            self.budget.setMaximum(t.dev_count)
+            self.budget.setMaximum(min(96, t.dev_count))
+            self.eval_repeats.setEnabled(t.key == "fulfillment")
+            if t.key != "fulfillment":
+                self.eval_repeats.setValue(1)
+            elif self.formal.isChecked():
+                self.eval_repeats.setValue(3)
             self.about.setText(f"{t.brief.split('。')[0]}。  {t.dev_count} 道开发题  ·  {t.test_count} 道留出题")
             self.selector.setToolTip(str(t.folder))
         self.peek.setEnabled(bool(self.task))
@@ -242,7 +258,9 @@ class Setup(QWidget):
                 raise ValueError("请选择题库或提供 benchmark.json。")
             if (
                 QMessageBox.question(
-                    self, "沿用题库", f"该目录没有 benchmark.json。确定使用「{TASKS[key]}」的题面与评分规则吗？"
+                    self,
+                    "沿用题库",
+                    f"该目录没有 benchmark.json。确定使用「{TASK_OPTIONS[key]}」的题面与评分规则吗？",
                 )
                 != QMessageBox.Yes
             ):
@@ -266,7 +284,12 @@ class Setup(QWidget):
         lay.addWidget(label("目标模型可见原始技能。重建模型只接收公开题面与开发答复。", "muted", True))
         editor = QPlainTextEdit()
         editor.setReadOnly(True)
-        data = "公开题面\n" + task.brief + "\n\n开发样例\n" + task.dev(self.seed.value())[0]
+        data = "公开题面\n" + task.brief
+        if task.key == "fulfillment":
+            from skillrebuild.fulfillment import ACTION_BRIEF
+
+            data += "\n\n评测时的操作要求\n" + ACTION_BRIEF
+        data += "\n\n开发样例\n" + task.dev(self.seed.value())[0]
         for name, content in task.files.items():
             data += "\n\n" + name + "\n" + content
         editor.setPlainText(data)
@@ -320,20 +343,37 @@ class Setup(QWidget):
 
     def summary(self):
         bindings = self.bindings()
-        complete = bool(self.task) and None not in bindings.values()
-        self.run.setEnabled(complete)
-        if not complete:
+        self.run.setEnabled(bool(self.task) and None not in bindings.values())
+        if not self.task:
             self.requests.setText("请先选择技能和模型")
+            self.scope.clear()
             self.quote.clear()
             self.model_note.setText("请在「管理模型」中添加可用的模型接口。")
             return
         b, t = self.budget.value(), self.repeats.value()
-        self.quick.setChecked(b == min(8, self.task.dev_count) and t == 1)
-        self.formal.setChecked(b == self.task.dev_count and t == 3)
-        counts = schedule(b, t, self.task.test_count)
+        multi = self.task.key == "fulfillment"
+        e = self.eval_repeats.value() if multi else 1
+        self.quick.setChecked(b == min(8, self.task.dev_count) and t == 1 and e == 1)
+        self.formal.setChecked(b == min(96, self.task.dev_count) and t == 3 and e == (3 if multi else 1))
+        counts = schedule(b, t, self.task.test_count, self.task.key, e)
+        if multi:
+            a = allocation(b)
+            self.scope.setText(
+                f"属性推断 {a['infer']} 次  ·  方案选择 {a['select']} 次  ·  逐文件验证 {sum(a['refine'])} 次      每组 {self.task.test_count} 题 × {e} 次评测 × {t} 次重建"
+            )
+        else:
+            self.scope.setText("按最终答卷字段判分，保留旧版指标。每组每题评测一次。")
         self.requests.setText(f"预计 {sum(counts.values())} 次模型请求")
         detail = f"目标 {counts['target']}   ·   重建 {counts['builder']}   ·   评测 {counts['evaluator']}"
-        self.model_note.setText("三组均由同一评测模型作答，程序按独立答案逐项判分。")
+        if None in bindings.values():
+            self.model_note.setText("请在「管理模型」中添加可用的模型接口。")
+            self.quote.setText(detail)
+            return
+        self.model_note.setText(
+            "三组使用同一评测模型。每题先执行拣货与运输操作，再核对最终交付单。"
+            if multi
+            else "三组均由同一评测模型作答，程序按独立答案逐项判分。"
+        )
         if set(bindings.values()) == {LOCAL}:
             price = "本机运行，无接口费用"
         else:
@@ -382,7 +422,7 @@ class Setup(QWidget):
             detail = (
                 f"任务  {self.task.title}\n{sites}\n\n{self.requests.text()}\n{self.quote.text()}\n\n"
                 "目标与评测服务会收到原始技能文本。重建服务会收到开发题及答复。评测服务会收到留出题和生成的文件。"
-                "外部服务可能收费。确认使用以上服务运行？"
+                "评测含操作时还会发送模拟库存流水。外部服务可能收费。确认使用以上服务运行？"
             )
             dialog = QMessageBox(self)
             dialog.setWindowTitle("确认模型请求")
@@ -411,5 +451,6 @@ class Setup(QWidget):
                 "seed": self.seed.value(),
                 "budget": self.budget.value(),
                 "repeats": self.repeats.value(),
+                "eval_repeats": self.eval_repeats.value() if self.task.key == "fulfillment" else 1,
             }
         )

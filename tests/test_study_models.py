@@ -206,6 +206,21 @@ class StudyModelTests(unittest.TestCase):
         self.client().complete("builder", "role", "prompt")
         self.assertNotIn("thinking", json.loads(self.requests[1].content))
 
+    def test_workflow_per_role_sampling_and_distinct_local_seeds(self):
+        self.answers = [reply() for _ in range(3)]
+        client = self.client()
+        client.sampling = {
+            "builder": {"temperature": 0.7, "top_p": 0.95},
+            "evaluator": {"temperature": 0.2, "top_p": 0.95},
+        }
+        client.local_seed = {"evaluator": 2000042}
+        rows = [client.complete(role, "test", "synthetic") for role in ("builder", "evaluator", "evaluator")]
+        requests = [json.loads(r.content) for r in self.requests]
+        self.assertEqual([r.get("seed") for r in requests], [None, 2000042, 2000043])
+        self.assertEqual([r.get("local_seed") for r in rows], [None, 2000042, 2000043])
+        self.assertEqual([r["temperature"] for r in requests], [0.7, 0.2, 0.2])
+        self.assertTrue(all(r["top_p"] == 0.95 for r in requests))
+
     def test_estimate_is_all_or_nothing(self):
         self.bindings["builder"] = "other"
         prices = {"main": {"input": 1.0, "output": 2.0}, "other": {"input": 2.0, "output": 4.0}}

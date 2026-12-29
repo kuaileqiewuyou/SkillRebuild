@@ -88,6 +88,7 @@ class WindowTests(unittest.TestCase):
 
     def test_source_profiles_and_cost(self):
         w = self.w
+        w.setup.selector.setCurrentIndex(w.setup.selector.findData("clean"))
         editor = Profiles()
         self.addCleanup(editor.deleteLater)
         self.assertTrue(editor.roles_card.isHidden())
@@ -105,6 +106,7 @@ class WindowTests(unittest.TestCase):
 
     def test_run_archive_and_files(self):
         w = self.w
+        w.setup.selector.setCurrentIndex(w.setup.selector.findData("clean"))
         w.setup.formal.click()
         self.assertIn("702", w.setup.requests.text())
         w.setup.budget.setValue(8)
@@ -125,6 +127,35 @@ class WindowTests(unittest.TestCase):
         w.history_buttons[0].click()
         self.assertEqual(w.batch["status"], "completed")
         self.assertEqual(self.host.call_count, 1)
+
+    def test_fulfillment_setup_run_and_review(self):
+        w = self.w
+        self.assertEqual(w.setup.task.key, "fulfillment")
+        self.assertIn("174", w.setup.requests.text())
+        w.setup.formal.click()
+        self.assertIn("2124", w.setup.requests.text())
+        self.assertEqual(w.setup.eval_repeats.value(), 3)
+        w.setup.quick.click()
+        w.setup.eval_repeats.setValue(2)
+        self.assertIn("324", w.setup.requests.text())
+        w.setup.run.click()
+        self.wait()
+        self.assertEqual(w.batch["status"], "completed", w.batch["error"])
+        self.assertEqual(len(w.batch["usage"]), 324)
+        self.assertEqual(w.files.pick.count(), 3)
+        self.assertEqual(w.results.category.count(), 6)
+        self.assertEqual(w.results.question.count(), 50)
+        w.results.category.setCurrentIndex(2)
+        self.assertEqual(w.results.question.count(), 10)
+        self.assertIn("复核通过", verify(self.root, w.batch["id"]))
+        w.new.click()
+        w.setup.selector.setCurrentIndex(w.setup.selector.findData("clean"))
+        self.assertEqual(w.setup.eval_repeats.value(), 1)
+        self.assertFalse(w.setup.eval_repeats.isEnabled())
+        self.assertIn("49", w.setup.requests.text())
+        w.history_buttons[0].click()
+        self.assertEqual(w.batch["method_version"], "2.1")
+        self.assertEqual(w.files.pick.count(), 3)
 
     def test_pause_then_stop(self):
         w = self.w

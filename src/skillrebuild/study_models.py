@@ -91,6 +91,8 @@ class StudyModels:
             raise StudyModelError("请给目标、重建和评测三个角色分别选择已配置的模型。")
 
         self._bindings = bindings.copy()
+        self.sampling = {}
+        self.local_seed = {}
         self._profiles = {name: config["models"][name].copy() for name in dict.fromkeys(bindings.values())}
         self._keys = {name: _secret(name, profile, secrets) for name, profile in self._profiles.items()}
         # 直接调用 HTTP，绕过旧版的追踪和消息链，不传入工具或先前轮次。
@@ -133,6 +135,12 @@ class StudyModels:
             body["response_format"] = {"type": "json_object", "schema": schema}
         if official_flash(profile):
             body.update(FLASH_OPTIONS)
+        if role in self.sampling:
+            body["temperature"] = self.sampling[role]["temperature"]
+            body["top_p"] = self.sampling[role]["top_p"]
+        if role in self.local_seed:
+            body["seed"] = self.local_seed[role]
+            self.local_seed[role] += 1
         label = _ROLES[role]
         session = self._sessions[role]
         try:
@@ -196,4 +204,6 @@ class StudyModels:
         }
         if official_flash(profile):
             result["prompt_cache_hit_tokens"] = _count(usage.get("prompt_cache_hit_tokens"))
+        if "seed" in body:
+            result["local_seed"] = body["seed"]
         return result

@@ -15,7 +15,7 @@ def build():
     from PySide6.QtWidgets import QApplication
 
     _app = QApplication([])
-    dist = HERE / "dist" / "SkillRebuild-Study"
+    dist = HERE / "dist" / "SkillRebuild-Behavior"
     if dist.exists() and any(item.name not in {"SkillRebuild.exe", "_internal"} for item in dist.iterdir()):
         raise RuntimeError("技能实验目录中有额外文件，已取消覆盖。")
     if any((dist / name).exists() for name in ("models.local.json", "实验结果", "模型结果", "复现实验")):

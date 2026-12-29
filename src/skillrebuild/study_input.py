@@ -14,6 +14,7 @@ from . import paths, study_tasks
 
 MAX_SKILL_CHARS = 5000
 MAX_BENCHMARK_BYTES = 512 * 1024
+TASK_OPTIONS = {"fulfillment": "仓配履约", **study_tasks.TASKS}
 
 
 def _local(path, *, directory=False):
@@ -160,6 +161,10 @@ class Task:
         return len(self._test)
 
     def dev(self, seed: int) -> list[str]:
+        if self.key == "fulfillment":
+            from . import fulfillment
+
+            return fulfillment.dev(seed)
         if self.key != "custom":
             return study_tasks.cases(self.key, seed, "dev")
         if type(seed) is not int:
@@ -172,6 +177,10 @@ class Task:
         return list(self._test)
 
     def grade(self, question: str, response: str) -> dict[str, bool]:
+        if self.key == "fulfillment":
+            from . import fulfillment
+
+            return fulfillment.grade(question, response)
         if self.key != "custom":
             return study_tasks.grade(self.key, question, response)
         if not isinstance(question, str) or question not in self._answers:
@@ -192,9 +201,9 @@ class Task:
             return failed
 
 
-def load_task(key: str, folder: Path | None = None) -> Task:
+def load_task(key: str, folder: Path | None = None, *, pilot=False) -> Task:
     """读取任务快照。目录不参与指纹，题序、参考答案或 Skill 内容变化都会改变指纹。"""
-    if not isinstance(key, str) or key not in (*study_tasks.TASKS, "custom"):
+    if not isinstance(key, str) or key not in (*TASK_OPTIONS, "custom"):
         raise ValueError("请选择内置任务或自建任务。")
     base = Path(folder) if folder is not None else paths.DATASETS / "study" / key
     if ".." in base.parts or str(base).startswith(("\\\\", "//")):
@@ -208,10 +217,26 @@ def load_task(key: str, folder: Path | None = None) -> Task:
         reference = _read(base, "references/规则.md", limit, optional=True)
         if reference is not None:
             files["references/规则.md"] = reference
+        if key == "fulfillment":
+            from . import fulfillment
+
+            if reference is None:
+                raise ValueError("仓配履约需要 references/规则.md。")
+            files["references/例外.md"] = _read(base, "references/例外.md", limit)
         if sum(map(len, files.values())) > MAX_SKILL_CHARS:
             raise ValueError("技能文件总长度不得超过 5000 字。")
         if key == "custom":
             title, brief, dev, test, answers = _custom(base)
+        elif key == "fulfillment":
+            title, brief = TASK_OPTIONS[key], fulfillment.PILOT_BRIEF if pilot else fulfillment.BRIEF
+            dev, test = tuple(fulfillment.dev(0)), tuple(fulfillment.test(pilot=pilot))
+            # Only public interfaces are combined with the skill and the frozen split.
+            answers = {
+                "protocol": "fulfillment-v2",
+                "actions": fulfillment.PILOT_ACTION if pilot else fulfillment.ACTION_BRIEF,
+                "action_schema": fulfillment.ACTION_SCHEMA,
+                "final_schema": fulfillment.FINAL_SCHEMA,
+            }
         else:
             title, brief = study_tasks.TASKS[key], study_tasks.public_brief(key)
             dev = tuple(study_tasks.cases(key, 0, "dev"))

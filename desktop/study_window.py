@@ -126,11 +126,16 @@ class Files(QFrame):
 
     def reset(self):
         self.version.clear()
+        self.pick.clear()
+        self.pick.addItems([MAIN, REF])
         self.pick.setCurrentIndex(0)
         self.render()
 
     def add(self, e):
         if e.get("files"):
+            for filename in e["files"]:
+                if self.pick.findText(filename) < 0:
+                    self.pick.addItem(filename)
             name = f"第 {e['trial']} 次 · {e['title']}"
             compact = name.replace("references/规则.md", "规则表").replace("SKILL.md", "说明")
             self.version.addItem(compact.split(" · 同分")[0], e["files"])
@@ -449,7 +454,11 @@ class StudyWindow(QMainWindow):
         self.batch = None
         task = options["task"]
         self.enter(task.title)
-        self.total = sum(schedule(options["budget"], options["repeats"], task.test_count).values())
+        self.total = sum(
+            schedule(
+                options["budget"], options["repeats"], task.test_count, task.key, options.get("eval_repeats", 1)
+            ).values()
+        )
         self.progress.setRange(0, self.total)
         self.progress.setValue(0)
         self.pause.setText("暂停")
@@ -519,6 +528,8 @@ class StudyWindow(QMainWindow):
         if self.timeline.entries:
             self.timeline.steps.setCurrentRow(len(self.timeline.entries) - 1)
         status = {"completed": "已完成", "failed": "未完成", "stopped": "已停止"}[batch["status"]]
+        if batch.get("method_version") == "2.0":
+            status = "诊断批次，操作格式有歧义"
         self.title.setText(f"{batch['title']}  ·  {status}")
         self.description.setText(
             batch.get("save_error")
@@ -557,12 +568,15 @@ class StudyWindow(QMainWindow):
             QMessageBox.warning(self, "未通过", str(exc))
         else:
             QMessageBox.information(
-                self, "离线复算", status + "\n复算只检查记录和分数是否一致，模型表现请看整题通过率。"
+                self, "离线复算", status + "\n复算只检查记录和分数是否一致，模型表现请看留出评测。"
             )
 
     def show_parameters(self):
         b = self.batch
         body = "\n".join(f"{label}    {b['models'][r]}" for r, label in ROLES.items())
+        if b["task"] == "fulfillment":
+            a = b["allocation"]
+            body += f"\n\n独立留出题 {b['test_count']} 道，每组每次重建每题评测 {b['eval_repeats']} 次。\n目标调用分配 {a['infer']} / {a['select']} / {sum(a['refine'])}，{a['plans']} 套方案，每文件 {a['versions']} 个版本。\n目标与评测温度 0.2，重建温度 0.7，top-p 0.95。"
         QMessageBox.information(
             self,
             "实验参数",
@@ -570,6 +584,15 @@ class StudyWindow(QMainWindow):
         )
 
     def method(self):
+        if self.setup.task and self.setup.task.key == "fulfillment":
+            QMessageBox.information(
+                self,
+                "仓配履约实验",
+                "从三份自建技能文件生成目标答卷。重建模型只观察公开开发题及最终答卷。完整实验分别用 64、12、20 次目标调用归纳属性、比较六套方案和逐文件验证。\n\n"
+                "所有重建版本都封存后，再用相同的评测模型在无技能、重建、原始三组分别执行。操作单写入模拟库存，执行回执用于生成最终交付单。\n\n"
+                "每个任务的 SR 按最终交付全对的比例计算，U 按实际通过的中间检查数除以检查总数计算。五类任务等权平均后，以无技能为起点、原始组为参照算恢复率。每题重复不会增加独立题数。\n\n采用自建仓配题和本地执行器，未复测论文原始任务。",
+            )
+            return
         QMessageBox.information(
             self,
             "实验方法",

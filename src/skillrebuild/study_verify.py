@@ -14,12 +14,12 @@ def _check(condition, message):
         raise ValueError(message)
 
 
-def _files(folder, trial):
+def _files(folder, trial, names=(MAIN, REF)):
     files = trial["files"]
-    _check(set(files) == {MAIN, REF} and _seal(files) == trial["digest"], "封存文件指纹不一致。")
-    for path in (folder, folder / "references", folder / MAIN, folder / REF):
+    _check(set(files) == set(names) and _seal(files) == trial["digest"], "封存文件指纹不一致。")
+    for path in (folder, folder / "references", *(folder / name for name in names)):
         _check(not path.is_symlink() and path.resolve() == path, "封存路径发生重定向。")
-    for name in (MAIN, REF):
+    for name in names:
         path = folder / name
         data = files[name].encode("utf-8")
         _check(
@@ -93,12 +93,79 @@ def _trial(task, trial, budget, folder, version):
     )
 
 
+def _workflow_trial(task, trial, batch, folder):
+    from . import fulfillment, study_metrics
+    from .study_workflow import ORDER, selection
+
+    _files(folder, trial, fulfillment.FILES)
+    budget = batch["budget"]
+    cfg = batch["allocation"]
+    observations = trial["observations"]
+    _check(
+        [o["question"] for o in observations] == task.dev(trial["seed"])[:budget]
+        and all(isinstance(o["target"], str) for o in observations),
+        "开发题记录与题库不符。",
+    )
+    previous = None
+    pos = cfg["infer"]
+    for i, (name, comparison, snapshot, count) in enumerate(
+        zip(ORDER, trial["comparisons"], trial["checkpoints"], (cfg["select"], *cfg["refine"]), strict=True)
+    ):
+        variants = comparison["candidates"]
+        size = cfg["versions"] if i else cfg["plans"]
+        _check(
+            len(variants) == size and (previous is None or variants[0] == previous), "候选数量或沿用版本不符。"
+        )
+        for files in variants:
+            _check(
+                set(files) == set(fulfillment.FILES)
+                and all(isinstance(v, str) and v for v in files.values())
+                and all(files[k] == variants[0][k] for k in files if k != name),
+                "修改了非目标文件。",
+            )
+        evidence = comparison["evidence"]
+        _check(len(evidence) == count, "开发比较样本数有误。")
+        for item, obs in zip(evidence, observations[pos : pos + count], strict=True):
+            _check(
+                item["question"] == obs["question"]
+                and item["target"] == obs["target"]
+                and len(item["answers"]) == size
+                and all(isinstance(a, str) for a in item["answers"]),
+                "比较证据不符。",
+            )
+        scores, idx = selection(evidence, size)
+        _check(comparison["scores"] == scores and comparison["selected"] == idx, "候选决策与开发证据不符。")
+        previous = variants[idx]
+        pos += count
+        _check(
+            snapshot["calls"] == pos and snapshot["files"] == previous and snapshot["digest"] == _seal(previous),
+            "候选快照有误。",
+        )
+    _check(pos == budget and trial["files"] == previous, "封存版本不符。")
+    expected = [(q, fulfillment.category(q), i) for i in range(1, batch["eval_repeats"] + 1) for q in task.test()]
+    rows = trial["rows"]
+    _check(
+        [(r["question"], r["category"], r["repeat"]) for r in rows] == expected, "留出任务或评测重复次数不符。"
+    )
+    for row in rows:
+        for key in ARMS:
+            answer = row[key]
+            action = fulfillment.execute(row["question"], answer["action"])
+            _check(
+                _seal(action["state"]) == _seal(answer["state"]) and action["checks"] == answer["behavior"],
+                "中间行为或执行状态不符。",
+            )
+            _grade(task, row["question"], answer)
+    _check(trial["points"] == [{"calls": budget, **study_metrics.point(rows)}], "重建评测观测点不符。")
+
+
 def _events(batch):
     # 校验回放采用的快照。比较与候选提案均有 files，靠比较名称区分。
     expected = []
     prefixes = set()
     for trial in batch["trials"]:
-        for stage, comparison, point in zip((1, 2, 2), trial["comparisons"], trial["checkpoints"], strict=True):
+        stages = (1, 2, 2, 2) if batch["task"] == "fulfillment" else (1, 2, 2)
+        for stage, comparison, point in zip(stages, trial["comparisons"], trial["checkpoints"], strict=True):
             prefix = comparison["name"] + " · "
             prefixes.add(prefix)
             expected.append((trial["index"], stage, point["calls"], point["files"], prefix))
@@ -122,17 +189,41 @@ def verify(root, ref, folder=None) -> str:
     try:
         batch = study_archive.load(root, ref)
         _check(batch["status"] == "completed", "只可复核已完成的批次。")
-        task = load_task(batch["task"], folder)
+        task = load_task(batch["task"], folder, pilot=batch.get("method_version") == "2.0")
         _check(task.fingerprint == batch["fingerprint"], "原始技能或题库指纹已变更，请选择实验使用的版本。")
         budget, repeats = batch["budget"], batch["repeats"]
-        per_trial = schedule(budget, 1, task.test_count)
+        v2 = task.key == "fulfillment"
+        ev = batch["eval_repeats"] if v2 else 1
+        per_trial = schedule(budget, 1, task.test_count, task.key, ev)
         _check(
-            budget <= task.dev_count and batch["expected"] == schedule(budget, repeats, task.test_count),
+            budget <= task.dev_count
+            and batch["expected"] == schedule(budget, repeats, task.test_count, task.key, ev),
             "批次调用预算不符。",
         )
         actual = Counter((u["trial"], u["role"]) for u in batch["usage"])
         expected = {(i, role): n for i in range(1, repeats + 1) for role, n in per_trial.items()}
         _check(actual == expected, "角色的实际调用次数与计划不符。")
+        if v2:
+            from . import study_metrics
+            from .study import plan
+
+            planned = plan(task, budget, repeats, batch["seed"], batch["models"], ev)
+            _check(
+                all(planned[k] == batch[k] for k in ("allocation", "test_count", "sampling", "condition")),
+                "实验设计参数不符。",
+            )
+            usage = batch["usage"]
+            cutoff = (per_trial["target"] + per_trial["builder"]) * repeats
+            _check(
+                batch["attempts"] == len(usage)
+                and all((u["role"] == "evaluator") == (i >= cutoff) for i, u in enumerate(usage)),
+                "留出评测与开发的时间顺序有误。",
+            )
+            seals = [e["requests"] for e in batch["events"] if e["stage"] == 3]
+            _check(
+                seals == [(per_trial["target"] + per_trial["builder"]) * i for i in range(1, repeats + 1)],
+                "封存时点与开发预算不符。",
+            )
         base = Path(root).resolve() / "技能实验" / ref
         for number, trial in enumerate(batch["trials"], 1):
             _check(
@@ -141,10 +232,23 @@ def verify(root, ref, folder=None) -> str:
                 and trial["target_calls"] == budget,
                 "试次、题序或目标调用次数不符。",
             )
-            _trial(task, trial, budget, base / f"第{number}次", batch.get("method_version"))
+            if v2:
+                _workflow_trial(task, trial, batch, base / f"第{number}次")
+            else:
+                _trial(task, trial, budget, base / f"第{number}次", batch.get("method_version"))
         _events(batch)
         rows = [r for trial in batch["trials"] for r in trial["rows"]]
-        _check(batch["summary"] == summarize(rows), "三组成绩或相对恢复率汇总不符。")
+        if v2:
+            _check(
+                batch["summary"] == study_metrics.summarize(rows)
+                and batch["by_task"] == study_metrics.by_task(rows)
+                and batch["intervals"] == study_metrics.intervals(rows, batch["seed"]),
+                "宏平均、分任务成绩或区间有误。",
+            )
+        else:
+            _check(batch["summary"] == summarize(rows), "三组成绩或相对恢复率汇总不符。")
     except (OSError, KeyError, TypeError, IndexError, OverflowError, RuntimeError, AttributeError) as exc:
         raise ValueError("归档不完整或文件不可读，无法复核。") from exc
+    if v2:
+        return f"复核通过。{repeats} 次重建、{task.test_count} 道独立留出题、每题 {ev} 次评测的操作流水、判分、任务宏平均和区间一致。未调用模型。"
     return f"复核通过。{repeats} 次实验的任务指纹、封存文件、调用计数、候选比较和留出评分一致。未调用模型。"

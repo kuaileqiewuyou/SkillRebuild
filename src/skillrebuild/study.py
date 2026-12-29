@@ -24,6 +24,10 @@ ANSWER = "按提供的任务说明处理单条数据。只输出一个合法 JSO
 
 
 def public_schema(key):
+    if key == "fulfillment":
+        from .fulfillment import FINAL_SCHEMA
+
+        return FINAL_SCHEMA
     fields = {
         "clean": ("货号", "库位", "数量", "状态"),
         "report": ("标题", "摘要", "结论", "建议"),
@@ -44,15 +48,47 @@ class Stopped(Exception):
     pass
 
 
-def schedule(budget, repeats, test_count):
+def schedule(budget, repeats, test_count, task_key=None, eval_repeats=1):
     if type(budget) is not int or not 6 <= budget <= 96 or type(repeats) is not int or not 1 <= repeats <= 5:
         raise ValueError("每次目标调用预算为 6 至 96，独立重复为 1 至 5 次。")
+    if type(eval_repeats) is not int or not 1 <= eval_repeats <= 7:
+        raise ValueError("每题评测次数应为 1 到 7。")
+    if task_key == "fulfillment":
+        design = allocation(budget)
+        builder = (
+            (design["infer"] + 3) // 4
+            + 2
+            + design["plans"] * (1 + design["select"])
+            + 3 * (design["versions"] - 1)
+            + sum(design["refine"]) * design["versions"]
+        )
+        return {
+            "target": budget * repeats,
+            "builder": builder * repeats,
+            "evaluator": 6 * test_count * eval_repeats * repeats,
+        }
+    if eval_repeats != 1:
+        raise ValueError("旧版题库仅支持每题评测一次。")
     part = budget // 6
     collect = budget - 3 * part
     return {
         "target": budget * repeats,
         "builder": ((collect + 5) // 6 + 4 + 6 * part) * repeats,
         "evaluator": 5 * test_count * repeats,
+    }
+
+
+def allocation(budget):
+    """At B=96 use 64/12/20. Smaller budgets reserve one check for each file."""
+    refine = max(3, round(budget * 20 / 96))
+    select = max(1, round(budget * 12 / 96))
+    pieces = [refine // 3 + int(i < refine % 3) for i in range(3)]
+    return {
+        "infer": budget - select - refine,
+        "select": select,
+        "refine": pieces,
+        "plans": 6 if budget >= 48 else 2,
+        "versions": 3 if budget >= 48 else 2,
     }
 
 
@@ -105,8 +141,8 @@ def _seal(files):
     return sha256(material).hexdigest()
 
 
-def plan(task, budget, repeats, seed, models):
-    counts = schedule(budget, repeats, task.test_count)
+def plan(task, budget, repeats, seed, models, eval_repeats=1):
+    counts = schedule(budget, repeats, task.test_count, task.key, eval_repeats)
     if budget > task.dev_count:
         raise ValueError(f"这个任务只有 {task.dev_count} 道开发题，请调低预算。")
     if type(seed) is not int or not 0 <= seed <= 999999:
@@ -114,7 +150,7 @@ def plan(task, budget, repeats, seed, models):
     if set(models) != set(ROLES):
         raise ValueError("请完整选择三个模型。")
     now = datetime.now()
-    return {
+    data = {
         "protocol": PROTOCOL,
         "method_version": "1.4",
         "id": now.strftime("%Y%m%d_%H%M%S_%f"),
@@ -136,6 +172,16 @@ def plan(task, budget, repeats, seed, models):
         "events": [],
         "summary": {},
     }
+    if task.key == "fulfillment":
+        data.update(
+            protocol="study-v2",
+            method_version="2.1",
+            eval_repeats=eval_repeats,
+            test_count=task.test_count,
+            allocation=allocation(budget),
+            sampling={role: {"temperature": 0.7 if role == "builder" else 0.2, "top_p": 0.95} for role in ROLES},
+        )
+    return data
 
 
 class Experiment:
@@ -163,7 +209,7 @@ class Experiment:
         self.batch["attempts"] = self.batch.get("attempts", 0) + 1
         started = monotonic()
         options = {"schema": schema} if schema is not None else {}
-        if system.startswith(ANSWER) and role in self.batch.get("on_device", []):
+        if schema is None and system.startswith(ANSWER) and role in self.batch.get("on_device", []):
             options["schema"] = public_schema(self.task.key)
         result = self.client.complete(role, system, message, **options)
         text = result["text"].strip()
@@ -174,6 +220,8 @@ class Experiment:
         record = {k: result.get(k) for k in ("prompt_tokens", "completion_tokens", "total_tokens", "model")}
         if "prompt_cache_hit_tokens" in result:
             record["prompt_cache_hit_tokens"] = result["prompt_cache_hit_tokens"]
+        if "local_seed" in result:
+            record["local_seed"] = result["local_seed"]
         record.update(
             role=role, purpose=purpose, trial=self.trial["index"], seconds=round(monotonic() - started, 3)
         )
@@ -239,7 +287,8 @@ class Experiment:
             raise StudyModelError("重建模型只返回了示例答案，未生成规则说明。请更换重建模型后再试。")
         if "方案" in purpose or MAIN in purpose:
             header = f"---\nname: rebuilt-{self.task.key}\ndescription: Apply the reconstructed {self.task.key} task instructions to one record.\n---\n\n"
-            text = header + text + "\n\n配套资料见 references/规则.md。"
+            refs = "references/规则.md 和 references/例外.md" if self.task.key == "fulfillment" else REF
+            text = header + text + f"\n\n配套资料见 {refs}。"
         return text + "\n"
 
     def develop(self):
@@ -379,6 +428,9 @@ class Experiment:
                 }
             )
 
+    def finish(self, rows):
+        self.batch["summary"] = summarize(rows)
+
     def run(self):
         batch = self.batch
         try:
@@ -399,7 +451,7 @@ class Experiment:
             for trial in batch["trials"]:
                 self.trial = trial
                 self.evaluate()
-            batch["summary"] = summarize([row for trial in batch["trials"] for row in trial["rows"]])
+            self.finish([row for trial in batch["trials"] for row in trial["rows"]])
             batch["status"] = "completed"
         except Stopped:
             batch.update(status="stopped", error="已停止，未完成的答卷不计入正式成绩。")

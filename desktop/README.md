@@ -1,8 +1,8 @@
 # SkillRebuild 技能实验桌面程序
 
-运行项目根目录的 **运行实验.cmd**。新版程序位于 `desktop\dist\SkillRebuild-Study\SkillRebuild.exe`，请保留同级的 `_internal` 文件夹。使用独立压缩包时先解压至可写位置。
+运行项目根目录的 **运行实验.cmd**。新版程序位于 `desktop\dist\SkillRebuild-Behavior\SkillRebuild.exe`，请保留同级的 `_internal` 文件夹。使用独立压缩包时先解压至可写位置。
 
-默认打开新建实验。使用「模型设置」配置模型接口。官方 DeepSeek Flash 使用非思考模式、温度 0 和 1024 token 的输出上限。用量按服务响应记录。三角色均为官方 Flash 且未手填单价时，按输入缓存命中、未命中、输出每百万 token 闲时 0.02、1、4 元和峰时 0.04、2、8 元估算区间。启动前按每次 900 输入和 150 输出估算，不含缓存折扣。价格可能调整，参见 [DeepSeek 计费说明](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，实际以账单为准。
+默认打开新建实验。使用「模型设置」配置模型接口。官方 DeepSeek Flash 使用非思考模式和 1024 token 的输出上限。仓配任务中，目标和评测温度为 0.2，重建温度为 0.7，top-p 均为 0.95。旧版字段任务温度为 0。用量按服务响应记录。三角色均为官方 Flash 且未手填单价时，按输入缓存命中、未命中、输出每百万 token 闲时 0.02、1、4 元和峰时 0.04、2、8 元估算区间。启动前按每次 900 输入和 150 输出估算，不含缓存折扣。价格可能调整，参见 [DeepSeek 计费说明](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，实际以账单为准。
 
 项目内运行把批次写入项目根目录下的 **技能实验**。独立运行时使用程序所在目录。不会打包用户的个人接口配置、密钥和凭据。生成文件、原始答卷及批次 JSON 可能含任务内容，分享前请检查。
 
@@ -27,11 +27,11 @@ python -m venv desktop\.venv
 .\desktop\.venv\Scripts\python.exe -B -m unittest discover -s desktop -t .
 .\desktop\.venv\Scripts\python.exe -B desktop\study_preview.py
 .\desktop\.venv\Scripts\python.exe -B desktop\build.py
-Start-Process -FilePath .\desktop\dist\SkillRebuild-Study\SkillRebuild.exe -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
+Start-Process -FilePath .\desktop\dist\SkillRebuild-Behavior\SkillRebuild.exe -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
 Get-Content -Encoding utf8 .\study-self-test.log
 ```
 
-预览使用临时目录，可在命令后追加批次编号以预览实际结果。截图在 `desktop\.checks\study`。构建只更新 SkillRebuild-Study 目录，保留旧的程序。个人文件和实验记录请保存在打包目录之外。
+预览使用临时目录，可在命令后追加批次编号以预览实际结果。截图在 `desktop\.checks\study`。构建只更新 SkillRebuild-Behavior 目录，保留旧的程序。个人文件和实验记录请保存在打包目录之外。
 
 ## 代码位置
 

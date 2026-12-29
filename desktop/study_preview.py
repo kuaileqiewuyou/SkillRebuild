@@ -48,18 +48,27 @@ def exercise(app, out=None, samples=()):
         try:
             for task in TASKS:
                 check_ok(load_task(task).test_count == 6, "task data")
+            from skillrebuild import fulfillment, study_metrics
+            from skillrebuild.study_workflow import arm_order
+
+            check_ok(
+                load_task("fulfillment").test_count == 25 and len(fulfillment.dev(42)) == 120, "workflow bank"
+            )
+            check_ok(len(arm_order(42, 1, 1)) == 3 and study_metrics.BOOTSTRAP_SAMPLES > 0, "workflow evaluation")
             for batch in samples:
                 study_archive.save(Path(tmp), batch)
             win = StudyWindow(tmp)
             win.resize(1250, 815)
             win.show()
             capture("01-setup")
-            check_ok(win.setup.task.key == "clean" and "49" in win.setup.requests.text(), "setup")
+            check_ok(win.setup.task.key == "fulfillment" and "174" in win.setup.requests.text(), "setup")
             win.setup.formal.click()
-            check_ok("702" in win.setup.requests.text(), "formal")
+            check_ok("2124" in win.setup.requests.text(), "formal")
+            win.resize(1250, 890)
             win.setup.more.click()
             capture("02-options")
-            win.setup.selector.setCurrentIndex(2)
+            win.resize(1250, 815)
+            win.setup.selector.setCurrentIndex(win.setup.selector.findData("table"))
             check_ok(win.setup.task.key == "table", "select task")
             if samples:
                 win.history_buttons[0].click()
@@ -75,12 +84,21 @@ def exercise(app, out=None, samples=()):
                 area = win.result_scroll.verticalScrollBar()
                 area.setValue(area.maximum())
                 capture("06-answers")
+                if win.batch.get("task") == "fulfillment":
+                    for key in ("action", "state", "behavior"):
+                        win.results.part_tabs[key].click()
+                        capture("trace-" + key)
+                    win.results.category.setCurrentIndex(1)
+                    area.setValue(0)
+                    capture("task-scores")
+                    win.results.category.setCurrentIndex(0)
                 win.resize(935, 610)
                 win.show_files.setChecked(False)
                 capture("07-compact")
                 check_ok(win.width() <= 940 and win.result_scroll.horizontalScrollBar().maximum() == 0, "compact")
                 win.new.click()
             win.resize(935, 610)
+            win.setup.selector.setCurrentIndex(0)
             win.setup.quick.click()
             win.setup.more.setChecked(False)
             capture("08-narrow")

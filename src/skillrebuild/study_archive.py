@@ -13,7 +13,7 @@ PROTOCOL = "study-v1"
 _STATUS = {"completed": "已完成", "stopped": "已停止", "failed": "未完成"}
 _GROUPS = {"plain": "无技能", "rebuilt": "重建技能", "original": "原始技能"}
 _ROLES = {"target": "目标模型", "builder": "重建模型", "evaluator": "评测模型"}
-_FILES = ("SKILL.md", "references/规则.md")
+_FILES = ("SKILL.md", "references/规则.md", "references/例外.md")
 _COLUMNS = ("id", "started", "title", "status", "task")
 
 
@@ -41,17 +41,18 @@ def _score(pair):
     )
 
 
-def _validate_trial(trial, complete):
+def _validate_trial(trial, complete, workflow=False):
     if not isinstance(trial, dict) or not all(_count(trial.get(k)) for k in ("seed", "target_calls")):
         raise ValueError("缺少题序种子或目标调用记录。")
     files = trial.get("files", {})
     if (
         not isinstance(files, dict)
-        or not files.keys() <= set(_FILES)
+        or not files.keys() <= set(_FILES if workflow else _FILES[:2])
+        or (workflow and complete and set(files) != set(_FILES))
         or not all(isinstance(text, str) for text in files.values())
         or (complete and not files.get("SKILL.md"))
     ):
-        raise ValueError("仅可归档 SKILL.md 和 references/规则.md 文本文件。")
+        raise ValueError("归档的技能文件与实验协议不匹配。")
     points = trial.get("points", None if complete else [])
     if not isinstance(points, list) or any(not _score(p) or not _count(p.get("calls")) for p in points):
         raise ValueError("无效的评测观测点。")
@@ -60,10 +61,10 @@ def _validate_trial(trial, complete):
         not isinstance(item, dict)
         or not isinstance(item.get("name"), str)
         or not isinstance(item.get("scores"), list)
-        or len(item["scores"]) != 2
+        or len(item["scores"]) not in ((2, 3, 6) if workflow else (2,))
         or not all(_count(n) for n in item["scores"])
         or not _count(item.get("selected"))
-        or item["selected"] > 1
+        or item["selected"] >= len(item["scores"])
         for item in comparisons
     ):
         raise ValueError("候选比较记录无效。")
@@ -85,10 +86,26 @@ def _validate_trial(trial, complete):
                 or any(not isinstance(k, str) or type(v) is not bool for k, v in answer["checks"].items())
             ):
                 raise ValueError("答卷或检查项缺失。")
+            if workflow and (
+                not isinstance(row.get("category"), str)
+                or not _count(row.get("repeat"))
+                or not row["repeat"]
+                or not isinstance(answer.get("action"), str)
+                or not isinstance(answer.get("state"), dict)
+                or not isinstance(answer.get("behavior"), dict)
+                or not answer["behavior"]
+                or any(type(v) is not bool for v in answer["behavior"].values())
+            ):
+                raise ValueError("操作单、执行回执或行为检查记录缺失。")
 
 
 def _validate(batch, ref):
-    if not isinstance(batch, dict) or batch.get("id") != ref or batch.get("protocol") != PROTOCOL:
+    workflow = isinstance(batch, dict) and batch.get("task") == "fulfillment"
+    if (
+        not isinstance(batch, dict)
+        or batch.get("id") != ref
+        or batch.get("protocol") != ("study-v2" if workflow else PROTOCOL)
+    ):
         raise ValueError("批次编号或实验协议不匹配。")
     if (
         not all(isinstance(batch.get(key), str) and batch[key] for key in _COLUMNS)
@@ -101,6 +118,36 @@ def _validate(batch, ref):
     if not isinstance(models, dict) or not all(isinstance(models.get(key), str) for key in _ROLES):
         raise ValueError("模型信息不完整。")
     complete = batch["status"] == "completed"
+    if workflow:
+        if (
+            batch.get("method_version") not in ("2.0", "2.1")
+            or not _count(batch.get("eval_repeats"))
+            or not 1 <= batch["eval_repeats"] <= 7
+            or not _count(batch.get("test_count"))
+            or not isinstance(batch.get("allocation"), dict)
+        ):
+            raise ValueError("多步骤实验参数无效。")
+        if complete:
+            summaries, intervals = batch.get("by_task"), batch.get("intervals")
+            if (
+                not isinstance(summaries, dict)
+                or not summaries
+                or not isinstance(intervals, dict)
+                or any(
+                    not isinstance(s, dict)
+                    or not all(_score(s.get(k)) for k in _GROUPS)
+                    or any(k not in s or (s[k] is not None and not _valid_number(s[k])) for k in ("nsr", "nu"))
+                    for s in summaries.values()
+                )
+                or any(
+                    not isinstance(intervals.get(k), list)
+                    or len(intervals[k]) != 2
+                    or not all(_valid_number(n) for n in intervals[k])
+                    or not -1 <= intervals[k][0] <= intervals[k][1] <= 1
+                    for k in ("sr", "u")
+                )
+            ):
+                raise ValueError("分任务汇总或区间估计不完整。")
     trials = batch.get("trials")
     if (
         not isinstance(trials, list)
@@ -109,7 +156,16 @@ def _validate(batch, ref):
     ):
         raise ValueError("批次内的实验次数不匹配。")
     for trial in trials:
-        _validate_trial(trial, complete)
+        _validate_trial(trial, complete, workflow)
+        if (
+            workflow
+            and complete
+            and (
+                {row["category"] for row in trial["rows"]} != batch["by_task"].keys()
+                or len(trial["rows"]) != batch["test_count"] * batch["eval_repeats"]
+            )
+        ):
+            raise ValueError("任务类别或答卷数量与实验设置不符。")
     summary = batch.get("summary", {})
     if not isinstance(summary, dict) or (
         complete
@@ -159,7 +215,10 @@ def list_batches(root) -> list[dict]:
             batch = load(root, folder.name)
         except (ValueError, OSError, RecursionError, OverflowError):
             continue
-        result.append({key: batch[key] for key in (*_COLUMNS, "models")})
+        item = {key: batch[key] for key in (*_COLUMNS, "models")}
+        if batch.get("method_version") == "2.0":
+            item["title"] = "仓配诊断"
+        result.append(item)
     return sorted(result, key=lambda item: (item["started"], item["id"]), reverse=True)
 
 
@@ -292,7 +351,9 @@ def _usage(batch):
         low, high = batch["estimated_cny"]
         cost = f"按缓存命中量和闲时、峰时参考价估计为 {low:.4f} 至 {high:.4f} 元，实际费用以账单为准"
     usage_note = f"共记录 {len(batch.get('usage', []))} 次响应。{cost}。"
-    if batch.get("flash_options"):
+    if batch.get("sampling"):
+        usage_note += "目标与评测温度 0.2，重建温度 0.7，top-p 为 0.95。"
+    elif batch.get("flash_options"):
         usage_note += "官方 DeepSeek Flash 使用非思考模式，温度 0，单次输出上限 1024 token。"
     if batch["status"] != "completed":
         usage_note += "实际发出的请求可能更多。用量仅含已记录响应，费用不完整。"
@@ -369,6 +430,9 @@ def _trial(number, trial, complete, version):
 
 
 def _html(batch):
+    workflow = batch.get("task") == "fulfillment"
+    if workflow:
+        from . import study_behavior_report
     complete = batch["status"] == "completed"
     title = escape(batch["title"])
     version = batch.get("method_version")
@@ -378,12 +442,12 @@ def _html(batch):
         """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">""",
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
         f"<title>{title} · 技能实验</title><style>{_STYLE}</style></head><body><main>",
-        f"<header><small>SkillRebuild　/　{PROTOCOL}{method}　·　{_STATUS[batch['status']]}</small><h1>{title}</h1>",
+        f"<header><small>SkillRebuild　/　{escape(batch['protocol'])}{method}　·　{_STATUS[batch['status']]}</small><h1>{title}</h1>",
         f"<p>{escape(batch['started'])}　·　批次 {batch['id']}</p>",
         f"<b>每次目标预算 {batch['budget']} 次　·　计划 {batch['repeats']} 次　·　起始种子 {batch['seed']}</b></header>",
     ]
     if complete:
-        parts.append(_results(batch["summary"]))
+        parts.append(study_behavior_report.results(batch) if workflow else _results(batch["summary"]))
     else:
         parts.append("<section><h2>实验未完成</h2><p>下方仅列出已保存的记录，不计入最终成绩。</p>")
         if batch.get("error"):
@@ -392,7 +456,10 @@ def _html(batch):
     if batch["repeats"] > 1:
         parts.append("<p>多次重建使用相同的留出题。重复试次不会增加独立题目数。</p>")
     parts.append(_usage(batch))
-    parts.extend(_trial(i, trial, complete, version) for i, trial in enumerate(batch["trials"], 1))
+    parts.extend(
+        study_behavior_report.trial(i, trial, complete) if workflow else _trial(i, trial, complete, version)
+        for i, trial in enumerate(batch["trials"], 1)
+    )
     return (
         "".join(parts)
         + "<small>题面、三组答卷和检查项见逐题明细.csv。用量按服务实际返回的字段记录。</small></main></body></html>"
@@ -421,6 +488,10 @@ def save(root, batch) -> Path:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(trial["files"][name], encoding="utf-8", newline="")
         _export(stage, batch)
+        if batch["task"] == "fulfillment":
+            from .study_behavior_report import export
+
+            export(stage, batch)
         (stage / "结果报告.html").write_text(_html(batch), encoding="utf-8")
         stage.rename(folder)
     return folder
